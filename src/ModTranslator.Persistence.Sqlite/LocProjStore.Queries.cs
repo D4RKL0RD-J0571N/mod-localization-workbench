@@ -1,0 +1,415 @@
+using System.Text;
+using Microsoft.Data.Sqlite;
+using ModTranslator.Domain.Models;
+
+namespace ModTranslator.Persistence.Sqlite;
+
+public sealed partial class LocProjStore
+{
+    #region Virtualized Grid & Facet Queries
+
+    /// <summary>
+    /// Queries paged translation units with optional FTS5 search and live state/diff/QA facets.
+    /// </summary>
+    public UnitPageResult QueryUnitsPage(UnitQueryFilter filter)
+    {
+        long branchId = ResolveBranchId(filter.BranchSlug);
+        List<SqliteParameter> parameters = [];
+        string whereClause = BuildFilterWhereClause(branchId, filter, parameters);
+
+        int total = ExecuteScalarInt($"SELECT COUNT(*) FROM translation_units u {BuildFtsJoin(filter.SearchQuery)} {whereClause};", parameters);
+        List<TranslationUnitRowDto> rows = LoadUnitRows(whereClause, filter, parameters);
+        Dictionary<string, int> stateCounts = LoadFacetCounts(branchId, "hitl_state");
+        Dictionary<string, int> diffCounts = LoadFacetCounts(branchId, "upstream_diff_status");
+        Dictionary<string, int> qaCounts = LoadFacetCounts(branchId, "qa_severity");
+
+        return new UnitPageResult(total, rows, stateCounts, diffCounts, qaCounts);
+    }
+
+    /// <summary>
+    /// Returns all units matching a branch and optional HITL state whitelist (used for DSD/ESP/PEX exports).
+    /// </summary>
+    public IReadOnlyList<TranslationUnitRowDto> LoadExportUnits(string branchSlug, IReadOnlySet<HitlState> allowedStates)
+    {
+        long branchId = ResolveBranchId(branchSlug);
+        string inClause = string.Join(",", allowedStates.Select(s => $"'{ToDbHitlState(s)}'"));
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {UnitSelectColumns}
+            FROM translation_units u
+            JOIN source_containers c ON c.container_id = u.container_id
+            WHERE u.branch_id = $bid AND u.hitl_state IN ({inClause}) AND u.upstream_diff_status <> 'REMOVED'
+            ORDER BY u.unit_id ASC;
+            """;
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        return ReadUnitList(cmd);
+    }
+
+    /// <summary>
+    /// Selects untranslated, AI-eligible units (never returning APPROVED, LOCKED, HUMAN_EDITED, or TIER_3 PEX).
+    /// </summary>
+    public (IReadOnlyList<TranslationUnitRowDto> Eligible, int ExcludedProtected, int ExcludedPexLocked) QueryAiEligibleUnits(
+        string branchSlug,
+        IReadOnlyList<string> recordSigs,
+        int maxUnits)
+    {
+        long branchId = ResolveBranchId(branchSlug);
+        int protectedCount = ExecuteScalarInt(
+            "SELECT COUNT(*) FROM translation_units WHERE branch_id = $bid AND hitl_state IN ('APPROVED','LOCKED','HUMAN_EDITED');",
+            [new SqliteParameter("$bid", branchId)]);
+        int pexLocked = ExecuteScalarInt(
+            "SELECT COUNT(*) FROM translation_units WHERE branch_id = $bid AND pex_safety_tier = 'TIER_3_STRUCTURAL_LOCKED';",
+            [new SqliteParameter("$bid", branchId)]);
+
+        string recFilter = recordSigs.Count > 0
+            ? $"AND u.record_sig IN ({string.Join(",", recordSigs.Select((s, i) => $"$r{i}"))})"
+            : string.Empty;
+
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {UnitSelectColumns}
+            FROM translation_units u
+            JOIN source_containers c ON c.container_id = u.container_id
+            WHERE u.branch_id = $bid
+              AND u.hitl_state IN ('UNTRANSLATED', 'NEEDS_REVIEW')
+              AND u.pex_safety_tier <> 'TIER_3_STRUCTURAL_LOCKED'
+              AND u.upstream_diff_status <> 'REMOVED'
+              {recFilter}
+            ORDER BY u.quest_form_key, u.dial_form_key, u.unit_id
+            LIMIT $lim;
+            """;
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        cmd.Parameters.AddWithValue("$lim", maxUnits);
+        for (int i = 0; i < recordSigs.Count; i++)
+            cmd.Parameters.AddWithValue($"$r{i}", recordSigs[i]);
+
+        return (ReadUnitList(cmd), protectedCount, pexLocked);
+    }
+
+    #endregion
+
+    #region Relational Context Inspector & Fuzzy TM
+
+    /// <summary>
+    /// Retrieves full relational context, dialogue thread, fuzzy TM, glossary hits, AI candidates, and audit history.
+    /// </summary>
+    public UnitContextInspectorDto GetUnitInspector(string branchSlug, long unitId)
+    {
+        long branchId = ResolveBranchId(branchSlug);
+        TranslationUnitRowDto unit = LoadSingleUnit(branchId, unitId);
+        SpeakerProfileDto? speaker = LoadSpeakerProfile(branchId, unit.SpeakerFormKey);
+        QuestSummaryDto? quest = LoadQuestSummary(branchId, unit.QuestFormKey);
+        string? topicTitle = LoadTopicTitle(branchId, unit.DialFormKey);
+        List<DialogueLinePreview> thread = LoadDialogueThread(branchId, unit.DialFormKey, unit.UnitId);
+        List<TmMatchDto> tm = QueryFuzzyTm(unit.SourceText);
+        List<GlossaryTermDto> glossary = LoadMatchingGlossaryTerms(unit.SourceText);
+        List<AiCandidateDto> candidates = LoadCandidatesForUnit(unit.UnitId);
+        List<RevisionEntryDto> revisions = LoadRevisionsForUnit(unit.UnitId);
+
+        string? callSite = unit.StringTableKind == StringTableKind.Pex ? unit.ReviewerComment : null;
+        return new UnitContextInspectorDto(unit, speaker, quest, topicTitle, callSite, thread, tm, glossary, candidates, revisions);
+    }
+
+    private List<TmMatchDto> QueryFuzzyTm(string sourceText)
+    {
+        if (string.IsNullOrWhiteSpace(sourceText) || sourceText.Length < 3)
+            return [];
+
+        string clean = new(sourceText.Where(char.IsLetterOrDigit).ToArray());
+        if (clean.Length < 3)
+            return [];
+
+        string query = string.Join(" OR ", sourceText.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => new string(w.Where(char.IsLetterOrDigit).ToArray()))
+            .Where(w => w.Length >= 3)
+            .Take(6)
+            .Select(w => $"\"{w}\""));
+        if (string.IsNullOrEmpty(query))
+            return [];
+
+        List<(long Id, string Src, string Dst, string Prov, string Branch)> raw = [];
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT m.tm_id, m.source_text, m.target_text, m.provenance, m.origin_branch_slug
+            FROM tm_trigram_fts f
+            JOIN translation_memory m ON m.tm_id = f.rowid
+            WHERE tm_trigram_fts MATCH $q
+            LIMIT 25;
+            """;
+        cmd.Parameters.AddWithValue("$q", query);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        while (r.Read())
+            raw.Add((r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)));
+
+        return raw.Select(x => new TmMatchDto(x.Id, x.Src, x.Dst, ComputeSimilarity(sourceText, x.Src), x.Prov, x.Branch))
+            .Where(m => m.Similarity >= 0.45)
+            .OrderByDescending(m => m.Similarity)
+            .Take(6)
+            .ToList();
+    }
+
+    private static double ComputeSimilarity(string a, string b)
+    {
+        if (a == b) return 1.0;
+        int maxLen = Math.Max(a.Length, b.Length);
+        if (maxLen == 0) return 1.0;
+        int dist = LevenshteinDistance(a, b);
+        return Math.Max(0, 1.0 - (dist / (double)maxLen));
+    }
+
+    private static int LevenshteinDistance(string s, string t)
+    {
+        int n = Math.Min(s.Length, 256), m = Math.Min(t.Length, 256);
+        int[] prev = new int[m + 1];
+        int[] curr = new int[m + 1];
+        for (int j = 0; j <= m; j++) prev[j] = j;
+        for (int i = 1; i <= n; i++)
+        {
+            curr[0] = i;
+            for (int j = 1; j <= m; j++)
+            {
+                int cost = s[i - 1] == t[j - 1] ? 0 : 1;
+                curr[j] = Math.Min(Math.Min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            (prev, curr) = (curr, prev);
+        }
+        return prev[m];
+    }
+
+    #endregion
+
+    #region SQL Query Builders & Readers
+
+    private const string UnitSelectColumns = """
+        u.unit_id, u.stable_unit_key, u.form_key, u.record_sig, u.edid, u.subrecord_sig, u.subrecord_index,
+        u.string_table_kind, u.pex_safety_tier, u.source_text, u.target_text, u.hitl_state,
+        u.upstream_diff_status, u.previous_source_text, u.qa_severity, u.qa_report_json,
+        u.speaker_form_key, u.quest_form_key, u.dial_form_key, u.fuz_duration_ms, u.reviewer_comment,
+        c.relative_path, u.updated_at_utc
+        """;
+
+    private static string BuildFtsJoin(string? searchQuery) =>
+        string.IsNullOrWhiteSpace(searchQuery)
+            ? "JOIN source_containers c ON c.container_id = u.container_id"
+            : "JOIN source_containers c ON c.container_id = u.container_id JOIN translation_units_fts fts ON fts.rowid = u.unit_id";
+
+    private static string BuildFilterWhereClause(long branchId, UnitQueryFilter filter, List<SqliteParameter> p)
+    {
+        StringBuilder sb = new("WHERE u.branch_id = $bid ");
+        p.Add(new SqliteParameter("$bid", branchId));
+
+        if (!string.IsNullOrWhiteSpace(filter.SearchQuery))
+        {
+            string ftsTerm = $"\"{filter.SearchQuery.Replace("\"", "\"\"")}\"*";
+            sb.Append("AND translation_units_fts MATCH $fts ");
+            p.Add(new SqliteParameter("$fts", ftsTerm));
+        }
+
+        if (filter.HitlStates is { Count: > 0 })
+            sb.Append($"AND u.hitl_state IN ({string.Join(",", filter.HitlStates.Select(s => $"'{ToDbHitlState(s)}'"))}) ");
+
+        if (filter.DiffStatuses is { Count: > 0 })
+            sb.Append($"AND u.upstream_diff_status IN ({string.Join(",", filter.DiffStatuses.Select(d => $"'{ToDbDiffStatus(d)}'"))}) ");
+
+        if (filter.QaSeverities is { Count: > 0 })
+            sb.Append($"AND u.qa_severity IN ({string.Join(",", filter.QaSeverities.Select(q => $"'{q.ToString().ToUpperInvariant()}'"))}) ");
+
+        if (filter.RecordSigs is { Count: > 0 })
+            sb.Append($"AND u.record_sig IN ({string.Join(",", filter.RecordSigs.Select(r => $"'{r.Replace("'", "")}'"))}) ");
+
+        if (!string.IsNullOrWhiteSpace(filter.ContainerPath))
+        {
+            sb.Append("AND c.relative_path = $cpath ");
+            p.Add(new SqliteParameter("$cpath", filter.ContainerPath));
+        }
+
+        return sb.ToString();
+    }
+
+    private List<TranslationUnitRowDto> LoadUnitRows(string whereClause, UnitQueryFilter filter, List<SqliteParameter> parameters)
+    {
+        string orderCol = filter.SortField switch
+        {
+            "formKey" => "u.form_key",
+            "hitlState" => "u.hitl_state",
+            "recordSig" => "u.record_sig",
+            _ => "u.unit_id"
+        };
+        string dir = string.Equals(filter.SortDirection, "DESC", StringComparison.OrdinalIgnoreCase) ? "DESC" : "ASC";
+
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {UnitSelectColumns}
+            FROM translation_units u
+            {BuildFtsJoin(filter.SearchQuery)}
+            {whereClause}
+            ORDER BY {orderCol} {dir}
+            LIMIT $lim OFFSET $off;
+            """;
+        foreach (SqliteParameter param in parameters)
+            cmd.Parameters.Add(new SqliteParameter(param.ParameterName, param.Value));
+        cmd.Parameters.AddWithValue("$lim", Math.Clamp(filter.Limit, 1, 500));
+        cmd.Parameters.AddWithValue("$off", Math.Max(0, filter.Offset));
+        return ReadUnitList(cmd);
+    }
+
+    private Dictionary<string, int> LoadFacetCounts(long branchId, string columnName)
+    {
+        Dictionary<string, int> counts = new(StringComparer.Ordinal);
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = $"SELECT {columnName}, COUNT(*) FROM translation_units WHERE branch_id = $bid GROUP BY {columnName};";
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        while (r.Read())
+            counts[r.GetString(0)] = r.GetInt32(1);
+        return counts;
+    }
+
+    private int ExecuteScalarInt(string sql, List<SqliteParameter> parameters)
+    {
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (SqliteParameter param in parameters)
+            cmd.Parameters.Add(new SqliteParameter(param.ParameterName, param.Value));
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
+    private List<TranslationUnitRowDto> ReadUnitList(SqliteCommand cmd)
+    {
+        List<TranslationUnitRowDto> list = [];
+        using SqliteDataReader r = cmd.ExecuteReader();
+        while (r.Read())
+            list.Add(MapUnitRow(r));
+        return list;
+    }
+
+    private TranslationUnitRowDto LoadSingleUnit(long branchId, long unitId)
+    {
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {UnitSelectColumns}
+            FROM translation_units u
+            JOIN source_containers c ON c.container_id = u.container_id
+            WHERE u.branch_id = $bid AND u.unit_id = $uid;
+            """;
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        cmd.Parameters.AddWithValue("$uid", unitId);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        if (!r.Read())
+            throw new KeyNotFoundException($"Unit {unitId} not found in branch {branchId}.");
+        return MapUnitRow(r);
+    }
+
+    private static TranslationUnitRowDto MapUnitRow(SqliteDataReader r) => new(
+        r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetInt32(6),
+        ParseTableKind(r.GetString(7)), ParsePexTier(r.GetString(8)), r.GetString(9), r.GetString(10),
+        ParseHitlState(r.GetString(11)), ParseDiffStatus(r.GetString(12)), r.IsDBNull(13) ? null : r.GetString(13),
+        Enum.Parse<QaSeverity>(r.GetString(14), true), r.GetString(15),
+        r.IsDBNull(16) ? null : r.GetString(16), r.IsDBNull(17) ? null : r.GetString(17),
+        r.IsDBNull(18) ? null : r.GetString(18), r.IsDBNull(19) ? null : r.GetInt32(19),
+        r.GetString(20), r.GetString(21), r.GetString(22));
+
+    private SpeakerProfileDto? LoadSpeakerProfile(long branchId, string? speakerFormKey)
+    {
+        if (string.IsNullOrEmpty(speakerFormKey)) return null;
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = "SELECT edid, display_name, metadata_json FROM context_entities WHERE branch_id = $bid AND form_key = $fk AND entity_kind = 'NPC' LIMIT 1;";
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        cmd.Parameters.AddWithValue("$fk", speakerFormKey);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        if (!r.Read()) return null;
+        string gender = r.GetString(2).Contains("FEMALE", StringComparison.OrdinalIgnoreCase) ? "FEMALE" : "MALE";
+        return new SpeakerProfileDto(speakerFormKey, r.GetString(0), r.GetString(1), gender, "NordRace", "Default");
+    }
+
+    private QuestSummaryDto? LoadQuestSummary(long branchId, string? questFormKey)
+    {
+        if (string.IsNullOrEmpty(questFormKey)) return null;
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = "SELECT edid, display_name FROM context_entities WHERE branch_id = $bid AND form_key = $fk AND entity_kind = 'QUST' LIMIT 1;";
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        cmd.Parameters.AddWithValue("$fk", questFormKey);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        return r.Read() ? new QuestSummaryDto(questFormKey, r.GetString(0), r.GetString(1)) : null;
+    }
+
+    private string? LoadTopicTitle(long branchId, string? dialFormKey)
+    {
+        if (string.IsNullOrEmpty(dialFormKey)) return null;
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = "SELECT display_name FROM context_entities WHERE branch_id = $bid AND form_key = $fk AND entity_kind = 'DIAL' LIMIT 1;";
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        cmd.Parameters.AddWithValue("$fk", dialFormKey);
+        return cmd.ExecuteScalar() as string;
+    }
+
+    private List<DialogueLinePreview> LoadDialogueThread(long branchId, string? dialFormKey, long currentUnitId)
+    {
+        if (string.IsNullOrEmpty(dialFormKey)) return [];
+        List<DialogueLinePreview> lines = [];
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT u.unit_id, COALESCE(e.display_name, u.speaker_form_key, 'Speaker'), u.source_text, u.target_text
+            FROM translation_units u
+            LEFT JOIN context_entities e ON e.branch_id = u.branch_id AND e.form_key = u.speaker_form_key AND e.entity_kind = 'NPC'
+            WHERE u.branch_id = $bid AND u.dial_form_key = $dial AND u.record_sig = 'INFO'
+            ORDER BY u.unit_id ASC LIMIT 12;
+            """;
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        cmd.Parameters.AddWithValue("$dial", dialFormKey);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        while (r.Read())
+            lines.Add(new DialogueLinePreview(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(0) == currentUnitId));
+        return lines;
+    }
+
+    private List<GlossaryTermDto> LoadMatchingGlossaryTerms(string sourceText) =>
+        LoadAllGlossaryTerms().Where(t => sourceText.Contains(t.SourceTerm, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private List<AiCandidateDto> LoadCandidatesForUnit(long unitId)
+    {
+        List<AiCandidateDto> list = [];
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT candidate_id, unit_id, job_id, provider_kind, model_id, candidate_text, rationale_note, qa_passed, qa_issues_json, status, created_at_utc
+            FROM ai_candidates WHERE unit_id = $uid ORDER BY candidate_id DESC LIMIT 10;
+            """;
+        cmd.Parameters.AddWithValue("$uid", unitId);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            list.Add(new AiCandidateDto(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4),
+                r.GetString(5), r.GetString(6), r.GetInt32(7) == 1, r.GetString(8), r.GetString(9), r.GetString(10)));
+        }
+        return list;
+    }
+
+    private List<RevisionEntryDto> LoadRevisionsForUnit(long unitId)
+    {
+        List<RevisionEntryDto> list = [];
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT rev_id, unit_id, actor_kind, actor_label, prev_state, new_state, prev_target_text, new_target_text, reason, created_at_utc
+            FROM revision_log WHERE unit_id = $uid ORDER BY rev_id DESC LIMIT 20;
+            """;
+        cmd.Parameters.AddWithValue("$uid", unitId);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            list.Add(new RevisionEntryDto(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4),
+                r.GetString(5), r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9)));
+        }
+        return list;
+    }
+
+    private long ResolveBranchId(string branchSlug)
+    {
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = "SELECT branch_id FROM project_branches WHERE branch_slug = $slug;";
+        cmd.Parameters.AddWithValue("$slug", branchSlug);
+        object? val = cmd.ExecuteScalar();
+        return val is null ? throw new KeyNotFoundException($"Branch not found: {branchSlug}") : Convert.ToInt64(val);
+    }
+
+    #endregion
+}

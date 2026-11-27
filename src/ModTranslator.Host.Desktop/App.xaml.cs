@@ -1,0 +1,107 @@
+using System.IO;
+using System.Windows;
+using ModTranslator.Domain.Models;
+using ModTranslator.Host.Desktop.Rpc;
+using ModTranslator.Persistence.Sqlite;
+
+namespace ModTranslator.Host.Desktop;
+
+/// <summary>
+/// WPF application entry point supporting interactive WebView2 launch and headless <c>--smoke-check</c> verification.
+/// </summary>
+public partial class App : Application
+{
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        if (e.Args.Contains("--smoke-check", StringComparer.OrdinalIgnoreCase))
+        {
+            await RunHeadlessSmokeCheckAsync(e.Args);
+            return;
+        }
+
+        string? initialDb = e.Args.FirstOrDefault(a => !a.StartsWith('-')) ?? DiscoverDefaultLocProj();
+        MainWindow window = new(initialDb);
+        MainWindow = window;
+        window.Show();
+    }
+
+    private async Task RunHeadlessSmokeCheckAsync(string[] args)
+    {
+        try
+        {
+            string wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html");
+            if (!File.Exists(wwwroot))
+                throw new FileNotFoundException("Missing built React UI bundle at wwwroot/index.html", wwwroot);
+
+            string? dbPath = args.FirstOrDefault(a => a.EndsWith(".locproj", StringComparison.OrdinalIgnoreCase) && File.Exists(a))
+                             ?? DiscoverDefaultLocProj();
+            if (string.IsNullOrEmpty(dbPath) || !File.Exists(dbPath))
+                throw new FileNotFoundException("No .locproj database found for smoke check.");
+
+            string activeBranchSlug;
+            using (LocProjStore probe = new(dbPath))
+            {
+                ProjectSummaryDto summary = probe.GetProjectSummary();
+                activeBranchSlug = (summary.Branches.FirstOrDefault(b => b.IsPrimary) ?? summary.Branches[0]).BranchSlug;
+            }
+
+            using JsonRpcDispatcher dispatcher = new(dbPath, _ => { });
+            string summaryJson = await dispatcher.DispatchAsync("""{"jsonrpc":"2.0","id":"1","method":"app.getInitialState","params":{}}""");
+            string pageReq = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0",
+                id = "2",
+                method = "units.queryPage",
+                @params = new { branchSlug = activeBranchSlug, offset = 0, limit = 5 }
+            });
+            string pageJson = await dispatcher.DispatchAsync(pageReq);
+
+            string? outFile = GetOptionValue(args, "--smoke-out");
+            string report = $"SMOKE_CHECK_PASSED\ndb={dbPath}\nsummaryLen={summaryJson.Length}\npageLen={pageJson.Length}";
+            if (!string.IsNullOrEmpty(outFile))
+                await File.WriteAllTextAsync(outFile, report);
+
+            Console.WriteLine(report);
+            Shutdown(0);
+        }
+        catch (Exception ex)
+        {
+            string? outFile = GetOptionValue(args, "--smoke-out");
+            if (!string.IsNullOrEmpty(outFile))
+                await File.WriteAllTextAsync(outFile, $"SMOKE_CHECK_FAILED\n{ex}");
+            Console.Error.WriteLine(ex);
+            Shutdown(1);
+        }
+    }
+
+    private static string? GetOptionValue(string[] args, string flag)
+    {
+        int idx = Array.FindIndex(args, a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+        return idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : null;
+    }
+
+    internal static string? DiscoverDefaultLocProj()
+    {
+        foreach (string? root in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
+        {
+            if (string.IsNullOrEmpty(root)) continue;
+            DirectoryInfo? dir = new(root);
+            while (dir is not null)
+            {
+                string wsDir = Path.Combine(dir.FullName, "workspace");
+                if (Directory.Exists(wsDir))
+                {
+                    string? latest = Directory.EnumerateFiles(wsDir, "*.locproj")
+                        .OrderByDescending(File.GetLastWriteTimeUtc)
+                        .FirstOrDefault();
+                    if (!string.IsNullOrEmpty(latest))
+                        return latest;
+                }
+                dir = dir.Parent;
+            }
+        }
+
+        return null;
+    }
+}

@@ -1,0 +1,47 @@
+{
+  "gameId": "skyrimse",
+  "pluginDefaults": {
+    "primaryEncoding": "utf-8",
+    "fallbackEncoding": "windows-1252",
+    "maxStandardSubrecordBytes": 65520,
+    "maxTes4AuthorBytes": 512,
+    "allowOversizedViaXxxx": ["BOOK:CNAM", "DESC"]
+  },
+  "textSubrecords": [
+    { "recordSig": "MGEF", "subrecordSig": "DNAM", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "INFO", "subrecordSig": "NAM1", "stringTable": "ILSTRINGS", "requireNonNullSpacePad": true },
+    { "recordSig": "INFO", "subrecordSig": "RNAM", "stringTable": "STRINGS", "requireNonNullSpacePad": true },
+    { "recordSig": "NPC_", "subrecordSig": "SHRT", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "QUST", "subrecordSig": "CNAM", "stringTable": "DLSTRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "QUST", "subrecordSig": "NNAM", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "BOOK", "subrecordSig": "CNAM", "stringTable": "DLSTRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "WOOP", "subrecordSig": "TNAM", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "MESG", "subrecordSig": "ITXT", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "REGN", "subrecordSig": "RDMP", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "ACTI", "subrecordSig": "RNAM", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "FLOR", "subrecordSig": "RNAM", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "BPTD", "subrecordSig": "BPTN", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "FACT", "subrecordSig": "MNAM", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "FACT", "subrecordSig": "FNAM", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "LSCR", "subrecordSig": "DESC", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "PERK", "subrecordSig": "EPF2", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "*", "subrecordSig": "FULL", "stringTable": "STRINGS", "requireNonNullSpacePad": false },
+    { "recordSig": "*", "subrecordSig": "DESC", "stringTable": "DLSTRINGS", "requireNonNullSpacePad": false }
+  ],
+  "conditionalExtractors": [
+    { "recordSig": "GMST", "subrecordSig": "DATA", "condition": "EDID_STARTS_WITH_LOWERCASE_S", "stringTable": "STRINGS" },
+    { "recordSig": "PERK", "subrecordSig": "EPFD", "condition": "PRIOR_SUBRECORD_EPFT_EQUALS_7", "stringTable": "STRINGS" }
+  ],
+  "contextPointers": [
+    { "recordSig": "DIAL", "subrecordSig": "QNAM", "edgeKind": "OWNING_QUEST" },
+    { "recordSig": "INFO", "subrecordSig": "ANAM", "edgeKind": "SPEAKER" },
+    { "recordSig": "INFO", "subrecordSig": "TCLT", "edgeKind": "TOPIC_LINK_TO" },
+    { "recordSig": "INFO", "subrecordSig": "DNAM", "edgeKind": "SHARED_INFO" },
+    { "recordSig": "NPC_", "subrecordSig": "VTCK", "edgeKind": "VOICE_TYPE" },
+    { "recordSig": "NPC_", "subrecordSig": "RNAM", "edgeKind": "RACE" },
+    { "recordSig": "WEAP", "subrecordSig": "EITM", "edgeKind": "MAGIC_EFFECT" },
+    { "recordSig": "ARMO", "subrecordSig": "EITM", "edgeKind": "MAGIC_EFFECT" },
+    { "recordSig": "SPEL", "subrecordSig": "EFID", "edgeKind": "MAGIC_EFFECT" },
+    { "recordSig": "ENCH", "subrecordSig": "EFID", "edgeKind": "MAGIC_EFFECT" }
+  ]
+}

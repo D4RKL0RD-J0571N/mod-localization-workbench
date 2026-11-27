@@ -1,0 +1,193 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using ModTranslator.Domain.Models;
+
+namespace ModTranslator.Binary.Bethesda.Config;
+
+/// <summary>
+/// Declarative JSON specification for translatable subrecords and context pointer fields.
+/// </summary>
+public sealed class SubrecordRegistry
+{
+    #region JSON DTOs
+
+    public sealed record PluginDefaultsDto(
+        string PrimaryEncoding,
+        string FallbackEncoding,
+        int MaxStandardSubrecordBytes,
+        int MaxTes4AuthorBytes,
+        IReadOnlyList<string> AllowOversizedViaXxxx);
+
+    public sealed record TextSubrecordRule(
+        string RecordSig,
+        string SubrecordSig,
+        string StringTable,
+        bool RequireNonNullSpacePad);
+
+    public sealed record ConditionalExtractorRule(
+        string RecordSig,
+        string SubrecordSig,
+        string Condition,
+        string StringTable);
+
+    public sealed record ContextPointerRule(
+        string RecordSig,
+        string SubrecordSig,
+        string EdgeKind);
+
+    private sealed record RegistryFileDto(
+        string GameId,
+        PluginDefaultsDto PluginDefaults,
+        IReadOnlyList<TextSubrecordRule> TextSubrecords,
+        IReadOnlyList<ConditionalExtractorRule> ConditionalExtractors,
+        IReadOnlyList<ContextPointerRule> ContextPointers);
+
+    #endregion
+
+    #region Fields & Construction
+
+    private readonly Dictionary<(string Rec, string Sub), TextSubrecordRule> _exactRules = new();
+    private readonly Dictionary<string, TextSubrecordRule> _wildcardRules = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Rec, string Sub), ContextPointerRule> _pointerRules = new();
+
+    public string GameId { get; }
+    public PluginDefaultsDto Defaults { get; }
+    public IReadOnlyList<ConditionalExtractorRule> ConditionalExtractors { get; }
+    public Encoding PrimaryEncoding { get; }
+    public Encoding FallbackEncoding { get; }
+
+    private SubrecordRegistry(RegistryFileDto dto)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        GameId = dto.GameId;
+        Defaults = dto.PluginDefaults;
+        ConditionalExtractors = dto.ConditionalExtractors;
+        PrimaryEncoding = Encoding.GetEncoding(dto.PluginDefaults.PrimaryEncoding, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        FallbackEncoding = Encoding.GetEncoding(dto.PluginDefaults.FallbackEncoding);
+
+        foreach (TextSubrecordRule rule in dto.TextSubrecords)
+        {
+            if (rule.RecordSig == "*")
+                _wildcardRules[rule.SubrecordSig] = rule;
+            else
+                _exactRules[(rule.RecordSig, rule.SubrecordSig)] = rule;
+        }
+
+        foreach (ContextPointerRule ptr in dto.ContextPointers)
+            _pointerRules[(ptr.RecordSig, ptr.SubrecordSig)] = ptr;
+    }
+
+    #endregion
+
+    #region Loading & Lookup
+
+    /// <summary>
+    /// Loads the registry from a JSON configuration path (defaults to <c>configs/skyrimse.subrecords.json</c>).
+    /// </summary>
+    public static SubrecordRegistry LoadFromFile(string? path = null)
+    {
+        string resolved = ResolveConfigPath(path ?? Path.Combine("configs", "skyrimse.subrecords.json"));
+        string json = File.ReadAllText(resolved);
+        RegistryFileDto dto = JsonSerializer.Deserialize<RegistryFileDto>(json, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        }) ?? throw new InvalidDataException($"Failed to parse subrecord registry: {resolved}");
+
+        return new SubrecordRegistry(dto);
+    }
+
+    /// <summary>
+    /// Resolves whether a subrecord contains translatable text given optional <c>EDID</c> and prior <c>EPFT</c> context.
+    /// </summary>
+    public bool TryMatchTextSubrecord(
+        string recordSig,
+        string subrecordSig,
+        string edid,
+        byte? lastPerkEpft,
+        out StringTableKind tableKind,
+        out bool requireSpacePad)
+    {
+        if (_exactRules.TryGetValue((recordSig, subrecordSig), out TextSubrecordRule? exact))
+        {
+            tableKind = ParseTableKind(exact.StringTable);
+            requireSpacePad = exact.RequireNonNullSpacePad;
+            return true;
+        }
+
+        if (recordSig == "GMST" && subrecordSig == "DATA" && edid.StartsWith('s'))
+        {
+            tableKind = StringTableKind.Strings;
+            requireSpacePad = false;
+            return true;
+        }
+
+        if (recordSig == "PERK" && subrecordSig == "EPFD" && lastPerkEpft == 7)
+        {
+            tableKind = StringTableKind.Strings;
+            requireSpacePad = false;
+            return true;
+        }
+
+        if (_wildcardRules.TryGetValue(subrecordSig, out TextSubrecordRule? wild))
+        {
+            tableKind = ParseTableKind(wild.StringTable);
+            requireSpacePad = wild.RequireNonNullSpacePad;
+            return true;
+        }
+
+        tableKind = StringTableKind.None;
+        requireSpacePad = false;
+        return false;
+    }
+
+    /// <summary>
+    /// Looks up a relational FormID pointer edge rule for a given record/subrecord pair.
+    /// </summary>
+    public bool TryGetContextPointer(string recordSig, string subrecordSig, out ContextEdgeKind edgeKind)
+    {
+        if (_pointerRules.TryGetValue((recordSig, subrecordSig), out ContextPointerRule? rule) &&
+            Enum.TryParse(rule.EdgeKind.Replace("_", string.Empty), ignoreCase: true, out edgeKind))
+        {
+            return true;
+        }
+
+        edgeKind = default;
+        return false;
+    }
+
+    private static StringTableKind ParseTableKind(string kind) => kind.ToUpperInvariant() switch
+    {
+        "STRINGS" => StringTableKind.Strings,
+        "DLSTRINGS" => StringTableKind.DlStrings,
+        "ILSTRINGS" => StringTableKind.IlStrings,
+        _ => StringTableKind.None
+    };
+
+    /// <summary>
+    /// Locates a config file relative to the current directory or application base directory.
+    /// </summary>
+    public static string ResolveConfigPath(string relativePath)
+    {
+        if (Path.IsPathRooted(relativePath) && File.Exists(relativePath))
+            return relativePath;
+
+        string?[] roots = [AppContext.BaseDirectory, Environment.CurrentDirectory];
+        foreach (string? root in roots)
+        {
+            if (string.IsNullOrEmpty(root)) continue;
+            DirectoryInfo? dir = new(root);
+            while (dir is not null)
+            {
+                string candidate = Path.Combine(dir.FullName, relativePath);
+                if (File.Exists(candidate))
+                    return candidate;
+                dir = dir.Parent;
+            }
+        }
+
+        throw new FileNotFoundException($"Configuration file not found: {relativePath}");
+    }
+
+    #endregion
+}

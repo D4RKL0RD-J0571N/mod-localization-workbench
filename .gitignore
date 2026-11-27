@@ -1,0 +1,21 @@
+# Build artifacts
+bin/
+obj/
+out/
+dist/
+publish/
+*.user
+*.suo
+*.vs/
+TestResults/
+
+# Node / frontend
+node_modules/
+src/ModTranslator.Host.Desktop/wwwroot/
+
+# Local archives & runtime workspaces
+ref/
+workspace/
+*.locproj
+*.locproj-wal
+*.locproj-shm

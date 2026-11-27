@@ -1,0 +1,15 @@
+<Window x:Class="ModTranslator.Host.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Bethesda Mod Localization Workbench"
+        Width="1560"
+        Height="940"
+        MinWidth="1180"
+        MinHeight="720"
+        Background="#16181D"
+        WindowStartupLocation="CenterScreen">
+    <Grid Background="#16181D">
+        <wv2:WebView2 x:Name="WorkbenchWebView" DefaultBackgroundColor="#16181D" />
+    </Grid>
+</Window>

@@ -1,0 +1,175 @@
+using ModTranslator.Binary.Bethesda.Config;
+using ModTranslator.Binary.Bethesda.Esp;
+using ModTranslator.Binary.Bethesda.Pex;
+using ModTranslator.Domain.Models;
+using ModTranslator.Formats.Exchange;
+using ModTranslator.Persistence.Sqlite;
+
+namespace ModTranslator.Cli;
+
+/// <summary>
+/// Command-line entry point for inspecting Bethesda binaries, bootstrapping multi-branch
+/// <c>.locproj</c> SQLite workspaces, and exporting DSD/FOMOD release packages.
+/// </summary>
+public static class Program
+{
+    public static int Main(string[] args)
+    {
+        if (args.Length == 0)
+            return PrintUsage();
+
+        return args[0].ToLowerInvariant() switch
+        {
+            "inspect" => RunInspect(args),
+            "bootstrap" => RunBootstrap(args),
+            "export-package" => RunExportPackage(args),
+            _ => PrintUnknown(args[0])
+        };
+    }
+
+    private static int RunInspect(string[] args)
+    {
+        if (args.Length < 2) return PrintUsage();
+        string path = args[1];
+        if (path.EndsWith(".pex", StringComparison.OrdinalIgnoreCase))
+        {
+            PexAllowlistRegistry allowlist = PexAllowlistRegistry.LoadFromFile();
+            PexDocument pex = PexCallSiteAnalyzer.AnalyzeFile(path, allowlist);
+            int t1 = pex.AnalyzedStrings.Count(s => s.SafetyTier == PexSafetyTier.Tier1UiSafe);
+            int t2 = pex.AnalyzedStrings.Count(s => s.SafetyTier == PexSafetyTier.Tier2ReviewGated);
+            int t3 = pex.AnalyzedStrings.Count(s => s.SafetyTier == PexSafetyTier.Tier3StructuralLocked);
+            Console.WriteLine($"PEX {pex.FileName} | SHA256={pex.Sha256Hex[..16]} | Strings={pex.RawStringTable.Count} | T1={t1} T2={t2} T3={t3}");
+            return 0;
+        }
+
+        SubrecordRegistry reg = SubrecordRegistry.LoadFromFile();
+        EspExtractionBundle bundle = EspUnitExtractor.Extract(EspTlvReader.ReadFile(path), reg);
+        Console.WriteLine($"ESP {bundle.Document.FileName} | SHA256={bundle.Document.Sha256Hex[..16]} | Masters={bundle.Document.Masters.Count} | Units={bundle.Units.Count} | Entities={bundle.Entities.Count}");
+        return 0;
+    }
+
+    private static int RunBootstrap(string[] args)
+    {
+        (Dictionary<string, string> opts, List<string> branchSpecs) = ParseMultiOptions(args.Skip(1).ToArray());
+        string outDb = opts["--out"];
+        string projectId = opts.GetValueOrDefault("--id", "skyrimse-localization");
+        string projectName = opts.GetValueOrDefault("--name", "Skyrim SE Localization Project");
+        string targetLocale = opts.GetValueOrDefault("--locale", "es");
+
+        SubrecordRegistry reg = SubrecordRegistry.LoadFromFile();
+        PexAllowlistRegistry allowlist = PexAllowlistRegistry.LoadFromFile();
+        if (File.Exists(outDb)) File.Delete(outDb);
+
+        using LocProjStore store = new(outDb);
+        store.EnsureProject(projectId, projectName, "skyrimse", "en", targetLocale);
+        SeedDefaultSkyrimGlossary(store, projectId);
+
+        EspExtractionBundle? legacyEsp = opts.TryGetValue("--legacy-esp", out string? legPath) && File.Exists(legPath)
+            ? EspUnitExtractor.Extract(EspTlvReader.ReadFile(legPath), reg)
+            : null;
+
+        ImportAllBranches(store, reg, allowlist, projectId, branchSpecs, legacyEsp);
+        Console.WriteLine($"Bootstrapped {outDb} ({branchSpecs.Count} branch(es)).");
+        return 0;
+    }
+
+    private static void ImportAllBranches(
+        LocProjStore store,
+        SubrecordRegistry reg,
+        PexAllowlistRegistry allowlist,
+        string projectId,
+        List<string> branchSpecs,
+        EspExtractionBundle? legacyEsp)
+    {
+        for (int i = 0; i < branchSpecs.Count; i++)
+        {
+            string[] parts = branchSpecs[i].Split('|');
+            if (parts.Length < 3) throw new ArgumentException($"Invalid --branch spec '{branchSpecs[i]}'. Expected slug|displayName|espPath[|pexPath].");
+            long bid = store.EnsureBranch(projectId, parts[0], parts[1], parts[0], isPrimary: i == branchSpecs.Count - 1);
+            ImportBranchFiles(store, reg, allowlist, bid, parts[2], parts.Length > 3 ? parts[3] : null);
+
+            int hydrated = legacyEsp is not null ? store.HydrateFromLegacyUnits(bid, legacyEsp.Units, "legacy-esp") : 0;
+            (int checkedCount, int errors, int warns) = store.RunQaAcrossBranch(parts[0]);
+            Console.WriteLine($"  Branch '{parts[0]}': hydrated={hydrated} | QA checked={checkedCount} errors={errors} warns={warns}");
+        }
+    }
+
+    private static int RunExportPackage(string[] args)
+    {
+        (Dictionary<string, string> opts, _) = ParseMultiOptions(args.Skip(1).ToArray());
+        using LocProjStore store = new(opts["--proj"]);
+        ProjectSummaryDto summary = store.GetProjectSummary();
+        PexAllowlistRegistry allowlist = PexAllowlistRegistry.LoadFromFile();
+        HashSet<HitlState> allowed = [HitlState.HumanEdited, HitlState.Approved, HitlState.Locked];
+
+        List<BranchBuildInput> inputs = summary.Branches.Select((b, idx) =>
+        {
+            string plugin = opts.GetValueOrDefault("--plugin")
+                            ?? b.Containers.FirstOrDefault(c => c.EndsWith(".esp", StringComparison.OrdinalIgnoreCase) || c.EndsWith(".esm", StringComparison.OrdinalIgnoreCase))
+                            ?? "Plugin.esp";
+            return new BranchBuildInput(
+                b.BranchSlug, $"{idx + 1:D2}_{b.BranchSlug}", b.DisplayName, $"DSD localization for {b.DisplayName}",
+                b.IsPrimary, Path.GetFileName(plugin), summary.TargetLocale,
+                store.LoadExportUnits(b.BranchSlug, allowed),
+                opts.GetValueOrDefault($"--pex-{b.BranchSlug}"));
+        }).ToList();
+
+        ReleaseBuildSummary result = ReleasePackageExporter.BuildDsdFomodPackage(
+            opts["--out"],
+            opts.GetValueOrDefault("--name", summary.Name),
+            opts.GetValueOrDefault("--author", "Translator"),
+            opts.GetValueOrDefault("--version", "1.0.0"),
+            opts.GetValueOrDefault("--website", "https://example.invalid"),
+            $"Zero-ESP-overwrite DSD package for {summary.Name}.",
+            inputs.FirstOrDefault()?.PluginFileName ?? "Plugin.esp",
+            inputs,
+            allowlist);
+
+        Console.WriteLine($"Exported DSD/FOMOD package to {result.OutputDir}: dsdEntries={result.TotalDsdEntries}, pexPatched={result.PatchedPexFiles}");
+        return 0;
+    }
+
+    private static void ImportBranchFiles(LocProjStore store, SubrecordRegistry reg, PexAllowlistRegistry allowlist, long branchId, string espPath, string? pexPath)
+    {
+        EspExtractionBundle esp = EspUnitExtractor.Extract(EspTlvReader.ReadFile(espPath), reg);
+        store.ImportContainerBundle(branchId, Path.GetFileName(espPath), ContainerKind.Esp, esp.Document.FileLength, esp.Document.Sha256Hex,
+            esp.Document.Tes4Header.Flags, esp.Document.Masters, esp.Units, esp.Entities, esp.Edges);
+
+        if (!string.IsNullOrWhiteSpace(pexPath) && File.Exists(pexPath))
+        {
+            PexDocument pex = PexCallSiteAnalyzer.AnalyzeFile(pexPath, allowlist);
+            IReadOnlyList<ExtractedTranslationUnit> pexUnits = PexCallSiteAnalyzer.ToTranslationUnits(pex);
+            store.ImportContainerBundle(branchId, Path.Combine("scripts", Path.GetFileName(pexPath)), ContainerKind.Pex,
+                pex.RawBytes.Length, pex.Sha256Hex, null, [], pexUnits, [], []);
+        }
+    }
+
+    private static void SeedDefaultSkyrimGlossary(LocProjStore store, string projectId)
+    {
+        store.UpsertGlossaryTerm(projectId, "Whiterun", "Carrera Blanca", GlossaryTermKind.Preferred, "ANY", "Canonical Skyrim Spanish");
+        store.UpsertGlossaryTerm(projectId, "Dragonborn", "Sangre de Dragón", GlossaryTermKind.Preferred, "ANY", "Canonical Skyrim Spanish");
+        store.UpsertGlossaryTerm(projectId, "Solitude", "Soledad", GlossaryTermKind.Preferred, "ANY", "Canonical Skyrim Spanish");
+        store.UpsertGlossaryTerm(projectId, "Windhelm", "Ventalia", GlossaryTermKind.Preferred, "ANY", "Canonical Skyrim Spanish");
+    }
+
+    private static (Dictionary<string, string> Map, List<string> Branches) ParseMultiOptions(string[] args)
+    {
+        Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
+        List<string> branches = [];
+        for (int i = 0; i + 1 < args.Length; i += 2)
+        {
+            if (args[i].Equals("--branch", StringComparison.OrdinalIgnoreCase))
+                branches.Add(args[i + 1]);
+            else
+                map[args[i]] = args[i + 1];
+        }
+        return (map, branches);
+    }
+
+    private static int PrintUnknown(string cmd) { Console.Error.WriteLine($"Unknown command: {cmd}"); return PrintUsage(); }
+    private static int PrintUsage()
+    {
+        Console.WriteLine("Usage: ModTranslator.Cli <inspect|bootstrap|export-package> [options]");
+        return 1;
+    }
+}
