@@ -26,13 +26,16 @@ public sealed class GeminiRestProvider
         string userPrompt,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(config.ApiKey))
-            throw new InvalidOperationException("Gemini API key is required for Gemini provider.");
+        string? apiKey = !string.IsNullOrWhiteSpace(config.ApiKey)
+            ? config.ApiKey
+            : Environment.GetEnvironmentVariable("GEMINI_API_KEY") ?? Environment.GetEnvironmentVariable("GOOGLE_API_KEY");
+        if (string.IsNullOrWhiteSpace(apiKey))
+            throw new InvalidOperationException("Gemini API key is required (enter a key or set GEMINI_API_KEY).");
 
         string baseUrl = string.IsNullOrWhiteSpace(config.EndpointUrl)
             ? "https://generativelanguage.googleapis.com/v1beta"
             : config.EndpointUrl.TrimEnd('/');
-        string url = $"{baseUrl}/models/{config.ModelId}:generateContent?key={Uri.EscapeDataString(config.ApiKey)}";
+        string url = $"{baseUrl}/models/{config.ModelId}:generateContent?key={Uri.EscapeDataString(apiKey)}";
 
         object payload = new
         {
@@ -76,8 +79,8 @@ public sealed class GeminiRestProvider
             outTok = usage.TryGetProperty("candidatesTokenCount", out JsonElement ct) ? ct.GetInt32() : 0;
         }
 
-        AiStructuredBatchResponse? parsed = JsonSerializer.Deserialize<AiStructuredBatchResponse>(text);
-        return new AiProviderCallResult(parsed?.Translations ?? [], inTok, outTok);
+        IReadOnlyList<AiStructuredTranslationItem> items = StructuredJsonExtractor.ExtractItems(text);
+        return new AiProviderCallResult(items, inTok, outTok);
     }
 
     #endregion

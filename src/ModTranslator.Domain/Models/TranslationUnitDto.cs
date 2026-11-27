@@ -72,7 +72,12 @@ public sealed record UnitQueryFilter(
     string? ContainerPath = null,
     string? SearchQuery = null,
     string SortField = "unitId",
-    string SortDirection = "ASC");
+    string SortDirection = "ASC",
+    SearchMode SearchMode = SearchMode.Smart,
+    SearchScope SearchScope = SearchScope.All,
+    bool CaseSensitive = false,
+    TargetPresenceFilter TargetPresence = TargetPresenceFilter.All,
+    IReadOnlyList<PexSafetyTier>? PexSafetyTiers = null);
 
 /// <summary>
 /// Paged response payload containing rows and live facet counters.
@@ -82,4 +87,5 @@ public sealed record UnitPageResult(
     IReadOnlyList<TranslationUnitRowDto> Rows,
     IReadOnlyDictionary<string, int> StateCounts,
     IReadOnlyDictionary<string, int> DiffCounts,
-    IReadOnlyDictionary<string, int> QaCounts);
+    IReadOnlyDictionary<string, int> QaCounts,
+    IReadOnlyDictionary<string, int>? RecordCounts = null);

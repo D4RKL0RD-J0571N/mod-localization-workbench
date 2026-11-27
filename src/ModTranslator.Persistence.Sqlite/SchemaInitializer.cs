@@ -1,17 +1,21 @@
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace ModTranslator.Persistence.Sqlite;
 
 /// <summary>
 /// Opens <c>.locproj</c> SQLite databases with WAL concurrency, FTS5 full-text/trigram search,
-/// HITL immutability guards, and append-only audit triggers.
+/// custom Unicode/regex scalar functions, HITL immutability guards, and append-only audit triggers.
 /// </summary>
 public static class SchemaInitializer
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(250);
+
     #region Connection & Schema Creation
 
     /// <summary>
-    /// Opens a configured <see cref="SqliteConnection"/> and ensures the <c>.locproj</c> schema exists.
+    /// Opens a configured <see cref="SqliteConnection"/>, registers deterministic search functions,
+    /// and initializes or migrates the <c>.locproj</c> schema.
     /// </summary>
     public static SqliteConnection OpenAndInitialize(string dbPath)
     {
@@ -22,9 +26,45 @@ public static class SchemaInitializer
 
         SqliteConnection conn = new($"Data Source={fullPath};Mode=ReadWriteCreate;Pooling=False");
         conn.Open();
+        RegisterScalarFunctions(conn);
         ApplyPragmas(conn);
         ExecuteDdl(conn);
+        MigrateSchemaIfNeeded(conn);
         return conn;
+    }
+
+    private static void RegisterScalarFunctions(SqliteConnection conn)
+    {
+        conn.CreateFunction<string?, string?, long, long>("mt_contains", static (haystack, needle, cs) =>
+        {
+            if (haystack is null || string.IsNullOrEmpty(needle))
+                return 0;
+            StringComparison cmp = cs != 0 ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            return haystack.Contains(needle, cmp) ? 1 : 0;
+        }, isDeterministic: true);
+
+        conn.CreateFunction<string?, string?, long, long>("mt_exact", static (haystack, needle, cs) =>
+        {
+            if (haystack is null || needle is null)
+                return 0;
+            StringComparison cmp = cs != 0 ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            return string.Equals(haystack, needle, cmp) ? 1 : 0;
+        }, isDeterministic: true);
+
+        conn.CreateFunction<string?, string?, long, long>("mt_regex", static (input, pattern, cs) =>
+        {
+            if (input is null || string.IsNullOrEmpty(pattern))
+                return 0;
+            try
+            {
+                RegexOptions opts = RegexOptions.CultureInvariant | (cs != 0 ? RegexOptions.None : RegexOptions.IgnoreCase);
+                return Regex.IsMatch(input, pattern, opts, RegexTimeout) ? 1 : 0;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return 0;
+            }
+        }, isDeterministic: true);
     }
 
     private static void ApplyPragmas(SqliteConnection conn)
@@ -48,6 +88,51 @@ public static class SchemaInitializer
             cmd.CommandText = ddl;
             cmd.ExecuteNonQuery();
         }
+    }
+
+    private static void MigrateSchemaIfNeeded(SqliteConnection conn)
+    {
+        using SqliteCommand check = conn.CreateCommand();
+        check.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ai_batch_jobs';";
+        string? existingSql = check.ExecuteScalar() as string;
+        if (string.IsNullOrEmpty(existingSql) || existingSql.Contains("'MCP_CLIENT'", StringComparison.Ordinal))
+            return;
+
+        ExecuteSql(conn, "PRAGMA foreign_keys = OFF;");
+        using SqliteTransaction tx = conn.BeginTransaction();
+        ExecuteSql(conn, """
+            CREATE TABLE ai_batch_jobs_v2 (
+                job_id              TEXT PRIMARY KEY,
+                branch_id           INTEGER NOT NULL REFERENCES project_branches(branch_id) ON DELETE CASCADE,
+                provider_kind       TEXT NOT NULL
+                                    CHECK (provider_kind IN ('LM_STUDIO', 'OLLAMA', 'GEMINI', 'OPENAI_COMPAT', 'CLI_AGENT', 'MCP_CLIENT', 'MCP_SERVER')),
+                model_id            TEXT NOT NULL,
+                prompt_template_ver TEXT NOT NULL,
+                total_units         INTEGER NOT NULL,
+                completed_units     INTEGER NOT NULL DEFAULT 0,
+                estimated_input_tok INTEGER NOT NULL DEFAULT 0,
+                actual_input_tok    INTEGER NOT NULL DEFAULT 0,
+                actual_output_tok   INTEGER NOT NULL DEFAULT 0,
+                status              TEXT NOT NULL DEFAULT 'QUEUED'
+                                    CHECK (status IN ('QUEUED', 'RUNNING', 'PAUSED', 'COMPLETED', 'FAILED', 'CANCELLED')),
+                error_message       TEXT,
+                created_at_utc      TEXT NOT NULL,
+                updated_at_utc      TEXT NOT NULL
+            );
+            INSERT INTO ai_batch_jobs_v2 SELECT * FROM ai_batch_jobs;
+            DROP TABLE ai_batch_jobs;
+            ALTER TABLE ai_batch_jobs_v2 RENAME TO ai_batch_jobs;
+            """, tx);
+        tx.Commit();
+        ExecuteSql(conn, "PRAGMA foreign_keys = ON;");
+    }
+
+    private static void ExecuteSql(SqliteConnection conn, string sql, SqliteTransaction? tx = null)
+    {
+        using SqliteCommand cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
     }
 
     #endregion
@@ -255,7 +340,7 @@ public static class SchemaInitializer
             job_id              TEXT PRIMARY KEY,
             branch_id           INTEGER NOT NULL REFERENCES project_branches(branch_id) ON DELETE CASCADE,
             provider_kind       TEXT NOT NULL
-                                CHECK (provider_kind IN ('LM_STUDIO', 'OLLAMA', 'GEMINI', 'OPENAI_COMPAT')),
+                                CHECK (provider_kind IN ('LM_STUDIO', 'OLLAMA', 'GEMINI', 'OPENAI_COMPAT', 'CLI_AGENT', 'MCP_CLIENT', 'MCP_SERVER')),
             model_id            TEXT NOT NULL,
             prompt_template_ver TEXT NOT NULL,
             total_units         INTEGER NOT NULL,

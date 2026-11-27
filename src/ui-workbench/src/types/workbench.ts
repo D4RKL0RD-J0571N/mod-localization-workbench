@@ -9,6 +9,12 @@ export type HitlState =
 export type UpstreamDiffStatus = 'base' | 'unchanged' | 'sourceModified' | 'added' | 'removed';
 export type QaSeverity = 'ok' | 'info' | 'warn' | 'error';
 export type PexSafetyTier = 'na' | 'tier1UiSafe' | 'tier2ReviewGated' | 'tier3StructuralLocked';
+export type SearchMode = 'smart' | 'substring' | 'exact' | 'regex' | 'fts5';
+export type SearchScope = 'all' | 'source' | 'target' | 'identity' | 'notes';
+export type TargetPresenceFilter = 'all' | 'empty' | 'translated' | 'identicalToSource' | 'hasPlaceholders' | 'hasPendingCandidates';
+export type BatchScopeKind = 'selectedIds' | 'currentFilter';
+export type ReplaceTargetField = 'targetText' | 'reviewerComment';
+export type BulkTransitionAction = 'approveQaClean' | 'markNeedsReview' | 'lock' | 'unlock' | 'resetUntranslated' | 'acceptCleanAiCandidates';
 
 export interface BranchSummaryDto {
   branchId: number;
@@ -75,71 +81,45 @@ export interface TranslationUnitRowDto {
   updatedAtUtc: string;
 }
 
+export interface UnitQueryFilter {
+  branchSlug: string;
+  offset: number;
+  limit: number;
+  hitlStates?: HitlState[] | null;
+  diffStatuses?: UpstreamDiffStatus[] | null;
+  qaSeverities?: QaSeverity[] | null;
+  recordSigs?: string[] | null;
+  containerPath?: string | null;
+  searchQuery?: string | null;
+  sortField: string;
+  sortDirection: 'ASC' | 'DESC';
+  searchMode: SearchMode;
+  searchScope: SearchScope;
+  caseSensitive: boolean;
+  targetPresence: TargetPresenceFilter;
+  pexSafetyTiers?: PexSafetyTier[] | null;
+}
+
 export interface UnitPageResult {
   totalMatched: number;
   rows: TranslationUnitRowDto[];
   stateCounts: Record<string, number>;
   diffCounts: Record<string, number>;
   qaCounts: Record<string, number>;
+  recordCounts?: Record<string, number>;
 }
 
 export interface UnitContextInspectorDto {
   unit: TranslationUnitRowDto;
-  speaker?: {
-    formKey: string;
-    edid: string;
-    displayName: string;
-    gender: string;
-    race: string;
-    voiceType: string;
-  } | null;
-  quest?: {
-    formKey: string;
-    edid: string;
-    displayName: string;
-  } | null;
+  speaker?: { formKey: string; edid: string; displayName: string; gender: string; race: string; voiceType: string } | null;
+  quest?: { formKey: string; edid: string; displayName: string } | null;
   topicTitle?: string | null;
   callSiteNote?: string | null;
-  dialogueThread: Array<{
-    unitId: number;
-    speakerName: string;
-    sourceText: string;
-    targetText: string;
-    isCurrent: boolean;
-  }>;
-  tmMatches: Array<{
-    tmId: number;
-    sourceText: string;
-    targetText: string;
-    similarity: number;
-    provenance: string;
-    originBranchSlug: string;
-  }>;
+  dialogueThread: Array<{ unitId: number; speakerName: string; sourceText: string; targetText: string; isCurrent: boolean }>;
+  tmMatches: Array<{ tmId: number; sourceText: string; targetText: string; similarity: number; provenance: string; originBranchSlug: string }>;
   glossaryHits: GlossaryTermDto[];
-  aiCandidates: Array<{
-    candidateId: number;
-    unitId: number;
-    jobId: string;
-    providerKind: string;
-    modelId: string;
-    candidateText: string;
-    rationaleNote: string;
-    qaPassed: boolean;
-    qaIssuesJson: string;
-    status: string;
-    createdAtUtc: string;
-  }>;
-  revisions: Array<{
-    revId: number;
-    actorKind: string;
-    actorLabel: string;
-    prevState: string;
-    newState: string;
-    prevTargetText: string;
-    newTargetText: string;
-    reason: string;
-    createdAtUtc: string;
-  }>;
+  aiCandidates: Array<{ candidateId: number; unitId: number; jobId: string; providerKind: string; modelId: string; candidateText: string; rationaleNote: string; qaPassed: boolean; qaIssuesJson: string; status: string; createdAtUtc: string }>;
+  revisions: Array<{ revId: number; actorKind: string; actorLabel: string; prevState: string; newState: string; prevTargetText: string; newTargetText: string; reason: string; createdAtUtc: string }>;
 }
 
 export interface AssetTaskDto {
@@ -158,10 +138,57 @@ export interface AssetTaskDto {
 export interface AiPreflightEstimate {
   eligibleUnitCount: number;
   excludedProtectedCount: number;
-  excludedPexLocked: number;
+  excludedPexLockedCount: number;
   batchCount: number;
   estimatedInputTokens: number;
   estimatedOutputTokens: number;
   estimatedCostUsd: number;
   isLocalEndpoint: boolean;
+}
+
+export interface DetectedAiEndpointDto {
+  id: string;
+  label: string;
+  providerKind: string;
+  endpointOrCommand: string;
+  argsTemplate: string;
+  availableModels: string[];
+  isOnline: boolean;
+  hasEnvApiKey: boolean;
+  latencyMs: number;
+  notes: string;
+}
+
+export interface McpToolInfoDto {
+  name: string;
+  description: string;
+  inputSchemaJson: string;
+}
+
+export interface AiConnectionProbeResult {
+  success: boolean;
+  message: string;
+  discoveredModels: string[];
+  mcpTools: McpToolInfoDto[];
+  latencyMs: number;
+}
+
+export interface DataOperationPreviewItem {
+  unitId: number;
+  formKey: string;
+  edid: string;
+  beforeText: string;
+  afterText: string;
+  prevState: string;
+  nextState: string;
+  skippedReason?: string | null;
+}
+
+export interface DataOperationResult {
+  totalEvaluated: number;
+  modifiedCount: number;
+  skippedProtectedCount: number;
+  skippedQaGuardCount: number;
+  dryRun: boolean;
+  previews: DataOperationPreviewItem[];
 }

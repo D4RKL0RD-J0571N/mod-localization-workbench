@@ -274,7 +274,7 @@ CREATE TABLE IF NOT EXISTS ai_batch_jobs (
     job_id              TEXT PRIMARY KEY,
     branch_id           INTEGER NOT NULL REFERENCES project_branches(branch_id) ON DELETE CASCADE,
     provider_kind       TEXT NOT NULL
-                        CHECK (provider_kind IN ('LM_STUDIO', 'OLLAMA', 'GEMINI', 'OPENAI_COMPAT')),
+                        CHECK (provider_kind IN ('LM_STUDIO', 'OLLAMA', 'GEMINI', 'OPENAI_COMPAT', 'CLI_AGENT', 'MCP_CLIENT', 'MCP_SERVER')),
     model_id            TEXT NOT NULL,
     prompt_template_ver TEXT NOT NULL,
     total_units         INTEGER NOT NULL,

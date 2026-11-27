@@ -19,6 +19,7 @@
     <ProjectReference Include="..\..\src\ModTranslator.Formats.Exchange\ModTranslator.Formats.Exchange.csproj" />
     <ProjectReference Include="..\..\src\ModTranslator.Persistence.Sqlite\ModTranslator.Persistence.Sqlite.csproj" />
     <ProjectReference Include="..\..\src\ModTranslator.AiGateway\ModTranslator.AiGateway.csproj" />
+    <ProjectReference Include="..\..\src\ModTranslator.Cli\ModTranslator.Cli.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="..\..\configs\*.json">

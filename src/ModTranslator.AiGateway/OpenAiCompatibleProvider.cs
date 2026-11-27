@@ -36,8 +36,12 @@ public sealed class OpenAiCompatibleProvider
             Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
         };
 
-        if (!string.IsNullOrWhiteSpace(config.ApiKey))
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.ApiKey);
+        string? apiKey = !string.IsNullOrWhiteSpace(config.ApiKey)
+            ? config.ApiKey
+            : Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
+
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
         using HttpResponseMessage res = await Http.SendAsync(req, ct);
         string raw = await res.Content.ReadAsStringAsync(ct);
@@ -86,8 +90,8 @@ public sealed class OpenAiCompatibleProvider
             outTok = usage.TryGetProperty("completion_tokens", out JsonElement ct) ? ct.GetInt32() : 0;
         }
 
-        AiStructuredBatchResponse? parsed = JsonSerializer.Deserialize<AiStructuredBatchResponse>(content);
-        return new AiProviderCallResult(parsed?.Translations ?? [], inTok, outTok);
+        IReadOnlyList<AiStructuredTranslationItem> items = StructuredJsonExtractor.ExtractItems(content);
+        return new AiProviderCallResult(items, inTok, outTok);
     }
 
     #endregion

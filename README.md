@@ -11,7 +11,7 @@ A local-first, Human-in-the-Loop (HITL) localization workbench for **Skyrim Spec
 3. **DSD-First Zero-ESP-Overwrite Output:** Exports **Dynamic String Distributor (DSD)** JSON files by canonical `FormKey` (`PluginName:LocalHex6`) as the default Skyrim SE output, keeping upstream `.ESP`/`.ESM` flags, master load orders, quests, and save-game bindings completely untouched across upstream mod updates.
 4. **3-Tier Call-Site Allowlist `.PEX` Safety:** Analyzes compiled Papyrus bytecode dataflow to unlock safe UI display strings (such as `SKI_ConfigBase` MCM options and `Debug.Notification` calls) while locking state identifiers (`*ST` state args, `GotoState`), comparisons (`0x0F..0x13`), and asset paths, stamped with an upstream `SHA-256` build guard.
 5. **Relational Context Graph & 6-State HITL Workflow:** Resolves speaker `NPC_` (gender, race, voice), owning `QUST`, `DIAL` topic conversation threads, and `.FUZ` / silent subtitle pacing inside a single `.locproj` file with immutable `revision_log` and storage-level `HITL_GUARD` triggers.
-6. **100% Offline-Capable (Optional AI Gateway):** Works completely offline with exact/trigram fuzzy Translation Memory and deterministic QA. Optionally connects to **LM Studio** (`localhost:1234/v1`), **Ollama** (`localhost:11434/v1`), **Google Gemini**, or **OpenAI-compatible** APIs with context-grouped dialogue batching, active glossary slicing, JSON Schema outputs, and isolated candidate review.
+6. **100% Offline-Capable + Dynamic AI / CLI / MCP Gateway:** Works completely offline with exact/trigram fuzzy Translation Memory, batch Find/Replace & text normalization, and deterministic QA. Optionally auto-detects running **LM Studio**, **Ollama**, and OpenAI-compatible ports, executes installed local AI **CLIs** (`ollama`, `gemini`, `claude`, `codex`, `llm`), connects to external **MCP `stdio` servers**, and exposes a built-in **MCP server (`ModTranslator.Cli mcp-serve`)** so external agents can propose QA-checked candidates safely into `ai_candidates`.
 
 ---
 
@@ -53,8 +53,8 @@ flowchart TB
 | [src/ModTranslator.Binary.Bethesda](src/ModTranslator.Binary.Bethesda) | Clean-room TLV plugin, `VMAD`, `.STRINGS`, `.BSA`/LZ4, `.FUZ`, and `.PEX` engine |
 | [src/ModTranslator.Formats.Exchange](src/ModTranslator.Formats.Exchange) | DSD JSON exporter, Plugin-Pair Harvester, `.TMX`/`.locbundle.json`, SkyUI TXT, FOMOD builder |
 | [src/ModTranslator.Persistence.Sqlite](src/ModTranslator.Persistence.Sqlite) | `.locproj` SQLite WAL + FTS5 + trigram TM + immutable `revision_log` + `HITL_GUARD` triggers |
-| [src/ModTranslator.AiGateway](src/ModTranslator.AiGateway) | Context-grouped AI batch coordinator with `.NET 9` `JsonSchemaExporter` and pre-flight estimates |
-| [src/ModTranslator.Cli](src/ModTranslator.Cli) | CLI tool (`inspect`, `bootstrap`, `export-package`) |
+| [src/ModTranslator.AiGateway](src/ModTranslator.AiGateway) | Dynamic endpoint/CLI/MCP auto-detector, CLI subprocess runner, MCP `stdio` client, and batch coordinator |
+| [src/ModTranslator.Cli](src/ModTranslator.Cli) | CLI tool (`inspect`, `bootstrap`, `export-package`, `mcp-serve`) |
 | [src/ModTranslator.Host.Desktop](src/ModTranslator.Host.Desktop) | Windows desktop shell hosting the React UI in WebView2 with `--smoke-check` |
 | [src/ui-workbench](src/ui-workbench) | Matte dark/paper React frontend with `@tanstack/react-virtual` and CodeMirror 6 tag chips |
 | [tests/ModTranslator.Tests](tests/ModTranslator.Tests) | Deterministic xUnit suite with in-memory synthetic binary fixtures and local plugin verification |

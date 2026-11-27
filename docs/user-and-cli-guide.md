@@ -1,4 +1,4 @@
-# User, CLI, & AI Provider Guide
+# User, CLI, & AI / MCP Provider Guide
 
 > **Navigation:** [Project README](../README.md) · [Architecture & HITL](architecture.md) · [Binary Formats & Contracts](binary-formats-and-contracts.md) · [SQLite Schema](database-schema.md)
 
@@ -6,35 +6,33 @@
 
 ## 1. Desktop Workbench Workflow
 
-### Launching the App
+### Launching & Managing Projects
 1. Build the React frontend once (`cd src/ui-workbench && npm install && npm run build`).
 2. Run `launch-workbench.cmd` (or `dotnet run --project src/ModTranslator.Host.Desktop -c Release -- path/to/project.locproj`).
-3. If no path argument is supplied, `ModTranslator.Host.Desktop` automatically opens the newest `*.locproj` file found under `workspace/`.
+3. Inside **Data Ops → Project & Files**, you can create a new `.locproj`, add branches, import `.esp`/`.esm`/`.esl`/`.pex`/`.txt` files, hydrate legacy translated plugins, remove containers, or run `FTS5 rebuild + VACUUM`.
 
-### Editing, Protected Tag Pills, & Review Controls
-* **FTS5 Search:** Type into the grid search box to search across English source, translated target, `EDID`, and reviewer comments simultaneously.
-* **Protected Token Pills:** CodeMirror 6 automatically locks `<Alias=...>`, `<Global=...>`, `<mag>`, `<dur>`, `<bur>`, `[pagebreak]`, `%s`, `%d`, `%.1f`, and `\n` into atomic chips so partial cursor edits cannot corrupt Bethesda tags. Click the `+ <Token>` buttons above the editor to insert any missing source tag at the cursor.
-* **Save / Approve / Lock:**
-  * **Save:** Persists target text and comment as `HUMAN_EDITED` and runs `DeterministicQaLinter`.
-  * **Approve:** Transitions to `APPROVED` (blocked automatically if any `ERROR`-level QA finding exists) and updates `translation_memory`.
-  * **Lock:** Transitions to `LOCKED` so future batch operations or imports never overwrite the phrasing.
-* **Texture Assets View:** Click **Texture Assets** in the top bar to track transcription, translation, and spellcheck approval for rasterized `.DDS` or `.PNG` textures before re-rendering image files.
+### Search, Rich Filtering, & Data Operations
+* **Multi-Mode Search (`Enter` to run, `Esc` to clear):**
+  * **Modes:** `Smart` (token-all substring matching across Unicode text), `Substring`, `Exact`, `Regex` (250 ms safe timeout), and `FTS5` (automatically sanitized so punctuation and `<Alias=...>` tags never throw query errors).
+  * **Scopes:** `All`, `Source`, `Target`, `FormKey / EDID` (searches FormKey hex, `EDID`, `StableUnitKey`, and `Rec:Sub`), or `Notes`.
+* **Dynamic Filters:** Filter by container, HITL state, target status (`Empty`, `Has Target Text`, `Same as Source`, `Contains Engine Tags`, `Has AI Candidates`), upstream diff, QA severity, PEX safety tier, and dynamically counted record types (`INFO`, `DIAL`, `QUST`, `BOOK`, etc.).
+* **Batch & Single Data Operations (`Data Ops`):**
+  * **Find & Replace:** Plain or regex replacement over checked rows or current filter with tag-parity protection and dry-run diff preview.
+  * **Clean & Bulk State:** Tag-safe whitespace trimming/collapsing, `CRLF → LF`, typography normalization, clearing `Target == Source`, approving QA-clean rows, accepting QA-clean AI candidates, locking/unlocking, and resetting to untranslated.
+  * **Glossary CRUD:** Add, edit, delete, or bulk-import TSV/CSV terminology rules directly in the UI.
+* **Protected Tag Editor (`Ctrl+S` Save, `Ctrl+Enter` Approve & Next):** Lock/Unlock toggle, Copy Source, Clean, Clear, and Needs Review actions with atomic Bethesda tag pills.
 
 ---
 
 ## 2. `ModTranslator.Cli` Command Reference
 
 ### `inspect` — Audit an `.ESP`/`.ESM`/`.ESL` or `.PEX` Binary
-Displays record counts, `TES4` masters, `SHA-256` prefix, or `.PEX` 3-tier safety counts (`T1` UI-safe, `T2` review-gated, `T3` structural-locked):
-
 ```powershell
 dotnet run --project src/ModTranslator.Cli -c Release -- inspect path/to/Plugin.esp
 dotnet run --project src/ModTranslator.Cli -c Release -- inspect path/to/McmConfigScript.pex
 ```
 
 ### `bootstrap` — Create a Multi-Branch `.locproj` Workspace
-Imports one or more upstream plugin/script branches (`slug|displayName|espPath[|pexPath]`), optionally hydrates legacy translations from an older translated `.esp` by canonical `FormKey`, and runs full deterministic QA across all branches:
-
 ```powershell
 dotnet run --project src/ModTranslator.Cli -c Release -- bootstrap `
   --out workspace/companion-quest.locproj `
@@ -47,8 +45,6 @@ dotnet run --project src/ModTranslator.Cli -c Release -- bootstrap `
 ```
 
 ### `export-package` — Build a DSD + `.PEX` + FOMOD Release Package
-Exports approved/edited strings into branch-isolated **Dynamic String Distributor (DSD)** JSON folders, patches allowlisted `.PEX` MCM scripts (only when Tier-1 strings were translated and upstream `SHA-256` matches), and generates valid UTF-8 `fomod/info.xml` and `fomod/ModuleConfig.xml`:
-
 ```powershell
 dotnet run --project src/ModTranslator.Cli -c Release -- export-package `
   --proj workspace/companion-quest.locproj `
@@ -60,15 +56,22 @@ dotnet run --project src/ModTranslator.Cli -c Release -- export-package `
   --pex-v2.0 path/to/v2.0/CQ_McmConfigScript.pex
 ```
 
+### `mcp-serve` — Built-in MCP `stdio` Server for External AI Agents
+Exposes `get_project_summary`, `search_units`, `get_unit_context`, `list_glossary`, `validate_translation_qa`, and guarded `submit_translation_candidates` over JSON-RPC 2.0 `stdio`:
+
+```powershell
+dotnet run --project src/ModTranslator.Cli -c Release -- mcp-serve --proj workspace/companion-quest.locproj
+```
+
 ---
 
-## 3. Optional AI Batch Provider Setup
+## 3. Dynamic AI, CLI, & MCP Connection Setup
 
-AI is **100% optional** and disabled by default. When opened via **AI Batch**, every job requires a **Pre-Flight Estimate** review before dispatching requests, and outputs land strictly in `ai_candidates` for human review.
+AI is **100% optional** and disabled by default. Opening **AI / MCP** automatically scans local ports, `PATH` executables, environment API keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`), and `.mcp.json`:
 
-| Provider | Endpoint URL | Notes |
+| Connection Mode | Target / Discovery | Behavior |
 | :--- | :--- | :--- |
-| **LM Studio (Local)** | `http://localhost:1234/v1` | Ideal for 4B–26B local instruct models (e.g., `qwen2.5-14b-instruct` on 12 GB VRAM). Enable OpenAI-compatible Local Server; JSON Schema structured output is enforced automatically. |
-| **Ollama (Local)** | `http://localhost:11434/v1` | Uses Ollama's OpenAI-compatible `/v1/chat/completions` endpoint with structured JSON schema formatting. |
-| **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta` | Uses Gemini `generateContent` with `responseSchema` generated via `.NET 9` `JsonSchemaExporter`. Requires an API key. |
-| **OpenAI-Compatible** | Custom HTTPS URL | Any API implementing `/v1/chat/completions` + `response_format: { type: "json_schema" }`. |
+| **HTTP / Local Server** | `localhost:1234` (LM Studio), `localhost:11434` (Ollama), `:8080`, Gemini, OpenAI | Auto-populates live loaded models and uses structured JSON Schema outputs. |
+| **CLI Agent Subprocess** | `ollama`, `gemini`, `claude`, `codex`, `llm`, or custom command | Pipes context + glossary prompt cleanly over UTF-8 `stdin`/`stdout` with JSON extraction. |
+| **MCP Client (`stdio`)** | Any external MCP command (`node`, `python`, `uvx`, `.mcp.json`) | Probes tools live via `initialize` + `tools/list` and executes selected translation tool. |
+| **Expose MCP Server** | Built-in `ModTranslator.Cli mcp-serve` | Generates a ready-to-paste MCP JSON config pointing external coding/AI assistants at your `.locproj` while `HITL_GUARD` prevents mutating `APPROVED` or `LOCKED` rows. |

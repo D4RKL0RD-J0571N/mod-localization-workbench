@@ -133,3 +133,40 @@ public enum GlossaryTermKind
     DoNotTranslate,
     Forbidden
 }
+
+/// <summary>
+/// Grid search matching algorithm.
+/// </summary>
+public enum SearchMode
+{
+    Smart,
+    Substring,
+    Exact,
+    Regex,
+    Fts5
+}
+
+/// <summary>
+/// Target column group searched by grid queries.
+/// </summary>
+public enum SearchScope
+{
+    All,
+    Source,
+    Target,
+    Identity,
+    Notes
+}
+
+/// <summary>
+/// Quick filter for target completion and structural state.
+/// </summary>
+public enum TargetPresenceFilter
+{
+    All,
+    Empty,
+    Translated,
+    IdenticalToSource,
+    HasPlaceholders,
+    HasPendingCandidates
+}

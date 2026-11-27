@@ -13,6 +13,8 @@ public sealed class AiBatchCoordinator
 {
     private readonly OpenAiCompatibleProvider _openAi = new();
     private readonly GeminiRestProvider _gemini = new();
+    private readonly CliAgentProvider _cliAgent = new();
+    private readonly McpStdioClientProvider _mcpClient = new();
     private readonly DeterministicQaLinter _qaLinter = new();
 
     #region Pre-Flight & Execution
@@ -30,7 +32,7 @@ public sealed class AiBatchCoordinator
         int batches = candidateUnits.Count == 0 ? 0 : (int)Math.Ceiling(candidateUnits.Count / (double)Math.Max(1, request.BatchSize));
         int estInTokens = (totalChars / 4) + (batches * 220);
         int estOutTokens = (int)Math.Ceiling(totalChars / 3.5) + (batches * 60);
-        bool isLocal = request.ProviderKind is AiProviderKind.LmStudio or AiProviderKind.Ollama ||
+        bool isLocal = request.ProviderKind is AiProviderKind.LmStudio or AiProviderKind.Ollama or AiProviderKind.CliAgent or AiProviderKind.McpClient ||
                        request.EndpointUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase) ||
                        request.EndpointUrl.Contains("127.0.0.1", StringComparison.OrdinalIgnoreCase);
 
@@ -115,9 +117,13 @@ public sealed class AiBatchCoordinator
             string sysPrompt = BuildSystemPrompt(config.SourceLocale, config.TargetLocale, slicedTerms);
             string userPrompt = BuildUserPrompt(batch);
 
-            AiProviderCallResult res = config.ProviderKind == AiProviderKind.Gemini
-                ? await _gemini.TranslateBatchAsync(config, sysPrompt, userPrompt, ct)
-                : await _openAi.TranslateBatchAsync(config, sysPrompt, userPrompt, ct);
+            AiProviderCallResult res = config.ProviderKind switch
+            {
+                AiProviderKind.Gemini => await _gemini.TranslateBatchAsync(config, sysPrompt, userPrompt, ct),
+                AiProviderKind.CliAgent => await _cliAgent.TranslateBatchAsync(config, sysPrompt, userPrompt, ct),
+                AiProviderKind.McpClient => await _mcpClient.TranslateBatchAsync(config, sysPrompt, userPrompt, ct),
+                _ => await _openAi.TranslateBatchAsync(config, sysPrompt, userPrompt, ct)
+            };
 
             return (res, batch);
         }
@@ -132,6 +138,7 @@ public sealed class AiBatchCoordinator
         StringBuilder sb = new();
         sb.AppendLine($"You are an expert Skyrim SE mod localizer translating from {srcLang} to {dstLang}.");
         sb.AppendLine("Preserve ALL engine placeholders verbatim: <Alias=...>, <Global=...>, <mag>, <dur>, [pagebreak], %s, %d, \\n.");
+        sb.AppendLine("Return JSON strictly matching: {\"translations\":[{\"unit_id\":123,\"translated_text\":\"...\",\"notes\":\"\"}]}.");
         if (terms.Count > 0)
         {
             sb.AppendLine("Enforce these active glossary terms:");

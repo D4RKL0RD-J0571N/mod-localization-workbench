@@ -25,8 +25,11 @@ public sealed partial class DeterministicQaLinter
         Windows1252 = Encoding.GetEncoding(1252, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
     }
 
+    /// <summary>
+    /// Compiled pattern matching protected Bethesda engine placeholders and formatting tokens.
+    /// </summary>
     [GeneratedRegex(@"<(?:Alias|Global|Token)[^>]*>|<(?:mag|dur|bur|font[^>]*)>|\[pagebreak\]|%[-+#0]*\d*(?:\.\d+)?[sdfox]|\\n", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex EngineTokenRegex();
+    public static partial Regex EngineTokenRegex();
 
     #endregion
 

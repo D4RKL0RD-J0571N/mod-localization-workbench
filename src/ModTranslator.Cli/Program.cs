@@ -1,6 +1,7 @@
 using ModTranslator.Binary.Bethesda.Config;
 using ModTranslator.Binary.Bethesda.Esp;
 using ModTranslator.Binary.Bethesda.Pex;
+using ModTranslator.Cli.Mcp;
 using ModTranslator.Domain.Models;
 using ModTranslator.Formats.Exchange;
 using ModTranslator.Persistence.Sqlite;
@@ -9,7 +10,7 @@ namespace ModTranslator.Cli;
 
 /// <summary>
 /// Command-line entry point for inspecting Bethesda binaries, bootstrapping multi-branch
-/// <c>.locproj</c> SQLite workspaces, and exporting DSD/FOMOD release packages.
+/// <c>.locproj</c> SQLite workspaces, serving MCP <c>stdio</c> tools, and exporting DSD/FOMOD release packages.
 /// </summary>
 public static class Program
 {
@@ -23,8 +24,22 @@ public static class Program
             "inspect" => RunInspect(args),
             "bootstrap" => RunBootstrap(args),
             "export-package" => RunExportPackage(args),
+            "mcp-serve" => RunMcpServe(args),
             _ => PrintUnknown(args[0])
         };
+    }
+
+    private static int RunMcpServe(string[] args)
+    {
+        (Dictionary<string, string> opts, _) = ParseMultiOptions(args.Skip(1).ToArray());
+        if (!opts.TryGetValue("--proj", out string? projPath) || string.IsNullOrWhiteSpace(projPath))
+            throw new ArgumentException("Missing required option: --proj <path.locproj>");
+
+        using LocProjStore store = new(projPath);
+        LocProjMcpServer server = new(store);
+        Console.Error.WriteLine($"[MCP] Serving {Path.GetFileName(projPath)} over stdio...");
+        server.RunAsync().GetAwaiter().GetResult();
+        return 0;
     }
 
     private static int RunInspect(string[] args)
@@ -169,7 +184,7 @@ public static class Program
     private static int PrintUnknown(string cmd) { Console.Error.WriteLine($"Unknown command: {cmd}"); return PrintUsage(); }
     private static int PrintUsage()
     {
-        Console.WriteLine("Usage: ModTranslator.Cli <inspect|bootstrap|export-package> [options]");
+        Console.WriteLine("Usage: ModTranslator.Cli <inspect|bootstrap|export-package|mcp-serve> [options]");
         return 1;
     }
 }

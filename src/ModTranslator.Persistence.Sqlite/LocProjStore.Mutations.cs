@@ -222,7 +222,11 @@ public sealed partial class LocProjStore
             INSERT INTO asset_localization_tasks
                 (branch_id, relative_asset_path, asset_kind, source_sha256, transcribed_source_text, approved_target_text, qa_status, fomod_group_key, notes)
             VALUES ($bid, $path, $kind, $sha, $src, $dst, $qa, 'Posters_Translated', $notes)
-            ON CONFLICT(branch_id, relative_asset_path) DO UPDATE SET notes = excluded.notes;
+            ON CONFLICT(branch_id, relative_asset_path) DO UPDATE SET
+                transcribed_source_text = excluded.transcribed_source_text,
+                approved_target_text = excluded.approved_target_text,
+                qa_status = excluded.qa_status,
+                notes = excluded.notes;
             """;
         cmd.Parameters.AddWithValue("$bid", branchId);
         cmd.Parameters.AddWithValue("$path", relPath);

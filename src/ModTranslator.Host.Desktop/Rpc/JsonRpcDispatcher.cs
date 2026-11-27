@@ -12,9 +12,9 @@ namespace ModTranslator.Host.Desktop.Rpc;
 
 /// <summary>
 /// Typed JSON-RPC 2.0 router bridging the React frontend with the in-process .NET 9 SQLite,
-/// Bethesda binary, DSD/FOMOD export, and AI Gateway services.
+/// Bethesda binary, DSD/FOMOD export, and dynamic AI/MCP Gateway services.
 /// </summary>
-public sealed class JsonRpcDispatcher : IDisposable
+public sealed partial class JsonRpcDispatcher : IDisposable
 {
     #region Fields & Serialization
 
@@ -27,6 +27,8 @@ public sealed class JsonRpcDispatcher : IDisposable
 
     private readonly Action<string> _emitNotification;
     private readonly AiBatchCoordinator _aiCoordinator = new();
+    private readonly AiConnectionDetector _aiDetector = new();
+    private readonly McpStdioClientProvider _mcpClient = new();
     private LocProjStore? _store;
 
     public JsonRpcDispatcher(string? initialLocProjPath, Action<string> emitNotification)
@@ -69,13 +71,29 @@ public sealed class JsonRpcDispatcher : IDisposable
     {
         "app.getInitialState" => GetInitialState(),
         "project.pickAndOpen" => PickAndOpenProject(),
+        "project.createAndOpen" => CreateAndOpenProject(p),
+        "project.createBranch" => CreateBranch(p),
+        "project.pickAndImportContainer" => PickAndImportContainer(p),
+        "project.pickAndHydrateLegacy" => PickAndHydrateLegacy(p),
+        "project.removeContainer" => RemoveContainer(p),
+        "project.optimizeDatabase" => OptimizeDatabase(),
         "project.propagateBranches" => PropagateBranches(p),
-        "project.upsertGlossary" => UpsertGlossary(p),
+        "glossary.list" => RequireStore().LoadAllGlossaryTerms(),
+        "glossary.upsert" or "project.upsertGlossary" => UpsertGlossary(p),
+        "glossary.delete" => DeleteGlossary(p),
+        "glossary.importBulk" => ImportGlossaryBulk(p),
         "units.queryPage" => RequireStore().QueryUnitsPage(Deserialize<UnitQueryFilter>(p)),
         "units.getContextInspector" => RequireStore().GetUnitInspector(GetString(p, "branchSlug"), p.GetProperty("unitId").GetInt64()),
         "units.saveEdit" => SaveEdit(p),
         "units.setHitlState" => SetHitlState(p),
+        "data.findReplace" => ExecuteFindReplace(p),
+        "data.batchClean" => ExecuteBatchClean(p),
+        "data.bulkTransition" => ExecuteBulkTransition(p),
         "qa.runBranchCheck" => RunQa(p),
+        "ai.detectConnections" => await DetectAiConnectionsAsync(),
+        "ai.testConnection" => await TestAiConnectionAsync(p),
+        "ai.probeMcpTools" => await ProbeMcpToolsAsync(p),
+        "ai.getMcpServerSnippet" => BuildMcpServerSnippet(),
         "ai.preflightEstimate" => PreflightAi(p),
         "ai.startBatch" => await StartAiBatchAsync(p),
         "ai.resolveCandidate" => ResolveAiCandidate(p),
@@ -87,7 +105,7 @@ public sealed class JsonRpcDispatcher : IDisposable
 
     #endregion
 
-    #region Handlers
+    #region Core Unit, QA, Asset, & Export Handlers
 
     private object GetInitialState()
     {
@@ -104,51 +122,12 @@ public sealed class JsonRpcDispatcher : IDisposable
         };
     }
 
-    private object? PickAndOpenProject()
-    {
-        string? selected = null;
-        System.Windows.Application.Current.Dispatcher.Invoke(() =>
-        {
-            OpenFileDialog dlg = new() { Filter = "Localization Project (*.locproj)|*.locproj" };
-            if (dlg.ShowDialog() == true)
-                selected = dlg.FileName;
-        });
-
-        if (string.IsNullOrEmpty(selected))
-            return GetInitialState();
-
-        _store?.Dispose();
-        _store = new LocProjStore(selected);
-        return GetInitialState();
-    }
-
-    private object PropagateBranches(JsonElement p)
-    {
-        LocProjStore store = RequireStore();
-        long srcId = p.GetProperty("sourceBranchId").GetInt64();
-        long dstId = p.GetProperty("targetBranchId").GetInt64();
-        int copied = store.PropagateMatchingTranslations(srcId, dstId);
-        return new { copiedCount = copied, project = store.GetProjectSummary() };
-    }
-
-    private object UpsertGlossary(JsonElement p)
-    {
-        LocProjStore store = RequireStore();
-        ProjectSummaryDto proj = store.GetProjectSummary();
-        GlossaryTermKind kind = Enum.Parse<GlossaryTermKind>(GetString(p, "termKind"), true);
-        store.UpsertGlossaryTerm(proj.ProjectId, GetString(p, "sourceTerm"), GetString(p, "targetTerm"), kind, GetString(p, "genderHint"), GetString(p, "notes"));
-        return store.LoadAllGlossaryTerms();
-    }
-
-    private object SaveEdit(JsonElement p)
-    {
-        return RequireStore().SaveHumanEdit(
-            GetString(p, "branchSlug"),
-            p.GetProperty("unitId").GetInt64(),
-            GetString(p, "targetText"),
-            GetString(p, "reviewerComment"),
-            p.TryGetProperty("approve", out JsonElement ap) && ap.GetBoolean());
-    }
+    private object SaveEdit(JsonElement p) => RequireStore().SaveHumanEdit(
+        GetString(p, "branchSlug"),
+        p.GetProperty("unitId").GetInt64(),
+        GetString(p, "targetText"),
+        GetString(p, "reviewerComment"),
+        p.TryGetProperty("approve", out JsonElement ap) && ap.GetBoolean());
 
     private object SetHitlState(JsonElement p)
     {
@@ -160,52 +139,6 @@ public sealed class JsonRpcDispatcher : IDisposable
     {
         (int checkedCount, int errors, int warnings) = RequireStore().RunQaAcrossBranch(GetString(p, "branchSlug"));
         return new { checkedCount, errors, warnings };
-    }
-
-    private AiPreflightEstimate PreflightAi(JsonElement p)
-    {
-        AiBatchRequest req = Deserialize<AiBatchRequest>(p);
-        (IReadOnlyList<TranslationUnitRowDto> eligible, int exProt, int exPex) =
-            RequireStore().QueryAiEligibleUnits(req.BranchSlug, req.RecordSigs, req.MaxUnits);
-        return AiBatchCoordinator.Estimate(eligible, exProt, exPex, req);
-    }
-
-    private async Task<object> StartAiBatchAsync(JsonElement p)
-    {
-        LocProjStore store = RequireStore();
-        AiBatchRequest req = Deserialize<AiBatchRequest>(p);
-        (IReadOnlyList<TranslationUnitRowDto> eligible, int exProt, int exPex) =
-            store.QueryAiEligibleUnits(req.BranchSlug, req.RecordSigs, req.MaxUnits);
-        AiPreflightEstimate est = AiBatchCoordinator.Estimate(eligible, exProt, exPex, req);
-
-        string jobId = $"ai-{DateTime.UtcNow:yyyyMMddHHmmss}";
-        IReadOnlyList<GlossaryTermDto> glossary = store.LoadAllGlossaryTerms();
-        var results = await _aiCoordinator.RunBatchesAsync(jobId, req, eligible, glossary, prog =>
-        {
-            string note = JsonSerializer.Serialize(new { jsonrpc = "2.0", method = "ai.progress", @params = prog }, JsonOpts);
-            _emitNotification(note);
-        }, CancellationToken.None);
-
-        ProjectSummaryDto summary = store.GetProjectSummary();
-        long branchId = summary.Branches.First(b => b.BranchSlug == req.BranchSlug).BranchId;
-        var mapped = results.Select(r => (r.Item.UnitId, r.Item.TranslatedText, r.Item.Notes, r.QaPassed, r.QaJson, r.InTok, r.OutTok)).ToList();
-        store.InsertAiCandidatesAsGateway(jobId, branchId, req.ProviderKind.ToString().ToUpperInvariant(), req.ModelId, eligible.Count, est.EstimatedInputTokens, mapped);
-        return new { jobId, candidatesStored = mapped.Count };
-    }
-
-    private object ResolveAiCandidate(JsonElement p)
-    {
-        LocProjStore store = RequireStore();
-        long candidateId = p.GetProperty("candidateId").GetInt64();
-        bool accept = p.GetProperty("accept").GetBoolean();
-        if (!accept)
-        {
-            store.RejectAiCandidate(candidateId);
-            return new { rejected = true };
-        }
-
-        bool approve = p.TryGetProperty("approveImmediately", out JsonElement ap) && ap.GetBoolean();
-        return store.AcceptAiCandidate(GetString(p, "branchSlug"), candidateId, approve);
     }
 
     private object UpdateAssetTask(JsonElement p)
@@ -222,12 +155,13 @@ public sealed class JsonRpcDispatcher : IDisposable
         ProjectSummaryDto project = store.GetProjectSummary();
         string branchSlug = GetString(p, "branchSlug");
         string rawOut = GetString(p, "outputDir");
-        string outputDir = Path.IsPathRooted(rawOut) ? rawOut : Path.Combine(Path.GetDirectoryName(store.DatabasePath)!, string.IsNullOrWhiteSpace(rawOut) ? "release-build" : rawOut);
-        string profile = GetString(p, "profile");
-        HashSet<HitlState> allowed = [HitlState.HumanEdited, HitlState.Approved, HitlState.Locked];
-        IReadOnlyList<TranslationUnitRowDto> units = store.LoadExportUnits(branchSlug, allowed);
+        string outputDir = Path.IsPathRooted(rawOut)
+            ? rawOut
+            : Path.Combine(Path.GetDirectoryName(store.DatabasePath)!, string.IsNullOrWhiteSpace(rawOut) ? "release-build" : rawOut);
 
-        if (profile == "TMX")
+        HashSet<HitlState> exportStates = [HitlState.HumanEdited, HitlState.Approved, HitlState.Locked];
+        IReadOnlyList<TranslationUnitRowDto> units = store.LoadExportUnits(branchSlug, exportStates);
+        if (GetString(p, "profile") == "TMX")
         {
             string tmxPath = Path.Combine(outputDir, $"{branchSlug}.tmx");
             InterchangeCodecs.ExportTmx(tmxPath, project.SourceLocale, project.TargetLocale, units);
@@ -235,22 +169,34 @@ public sealed class JsonRpcDispatcher : IDisposable
         }
 
         BranchSummaryDto? branch = project.Branches.FirstOrDefault(b => b.BranchSlug == branchSlug);
-        string pluginFile = branch?.Containers.FirstOrDefault(c =>
+        string pluginName = Path.GetFileName(branch?.Containers.FirstOrDefault(c =>
             c.EndsWith(".esp", StringComparison.OrdinalIgnoreCase) ||
             c.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) ||
-            c.EndsWith(".esl", StringComparison.OrdinalIgnoreCase)) ?? "Plugin.esp";
-        string pluginName = Path.GetFileName(pluginFile);
+            c.EndsWith(".esl", StringComparison.OrdinalIgnoreCase)) ?? "Plugin.esp");
 
         PexAllowlistRegistry allowlist = PexAllowlistRegistry.LoadFromFile();
-        ReleaseBuildSummary summary = ReleasePackageExporter.BuildDsdFomodPackage(
+        return ReleasePackageExporter.BuildDsdFomodPackage(
             outputDir, project.Name, "Translator", "1.0.0", "https://example.invalid",
             $"Zero-ESP-overwrite DSD package for {project.Name}.", pluginName,
             [new BranchBuildInput(branchSlug, $"01_{branchSlug}", branch?.DisplayName ?? branchSlug, "DSD Release", true, pluginName, project.TargetLocale, units)],
             allowlist);
-        return summary;
     }
 
     private LocProjStore RequireStore() => _store ?? throw new InvalidOperationException("No .locproj project is currently open.");
+
+    private static string? RunFileDialog(bool saveMode, string filter, string? defaultFileName = null)
+    {
+        string? selected = null;
+        System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        {
+            FileDialog dlg = saveMode
+                ? new SaveFileDialog { Filter = filter, FileName = defaultFileName ?? "project.locproj" }
+                : new OpenFileDialog { Filter = filter };
+            if (dlg.ShowDialog() == true)
+                selected = dlg.FileName;
+        });
+        return selected;
+    }
 
     private static T Deserialize<T>(JsonElement el) =>
         JsonSerializer.Deserialize<T>(el.GetRawText(), JsonOpts) ?? throw new InvalidDataException($"Invalid parameters for {typeof(T).Name}");

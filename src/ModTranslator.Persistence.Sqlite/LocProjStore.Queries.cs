@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using ModTranslator.Domain.Models;
 
@@ -6,24 +7,35 @@ namespace ModTranslator.Persistence.Sqlite;
 
 public sealed partial class LocProjStore
 {
+    private const string UnitSelectColumns = """
+        u.unit_id, u.stable_unit_key, u.form_key, u.record_sig, u.edid, u.subrecord_sig, u.subrecord_index,
+        u.string_table_kind, u.pex_safety_tier, u.source_text, u.target_text, u.hitl_state,
+        u.upstream_diff_status, u.previous_source_text, u.qa_severity, u.qa_report_json,
+        u.speaker_form_key, u.quest_form_key, u.dial_form_key, u.fuz_duration_ms, u.reviewer_comment,
+        c.relative_path, u.updated_at_utc
+        """;
+
     #region Virtualized Grid & Facet Queries
 
     /// <summary>
-    /// Queries paged translation units with optional FTS5 search and live state/diff/QA facets.
+    /// Queries paged translation units with multi-mode search, filtering, sorting, and live facet counts.
     /// </summary>
     public UnitPageResult QueryUnitsPage(UnitQueryFilter filter)
     {
+        ValidateQueryFilter(filter);
         long branchId = ResolveBranchId(filter.BranchSlug);
         List<SqliteParameter> parameters = [];
-        string whereClause = BuildFilterWhereClause(branchId, filter, parameters);
+        string whereClause = BuildFilterWhereClause(branchId, filter, parameters, out bool usesFtsJoin);
+        string fromClause = BuildFromClause(usesFtsJoin);
 
-        int total = ExecuteScalarInt($"SELECT COUNT(*) FROM translation_units u {BuildFtsJoin(filter.SearchQuery)} {whereClause};", parameters);
-        List<TranslationUnitRowDto> rows = LoadUnitRows(whereClause, filter, parameters);
+        int total = ExecuteScalarInt($"SELECT COUNT(*) {fromClause} {whereClause};", parameters);
+        List<TranslationUnitRowDto> rows = LoadUnitRows(fromClause, whereClause, filter, parameters);
         Dictionary<string, int> stateCounts = LoadFacetCounts(branchId, "hitl_state");
         Dictionary<string, int> diffCounts = LoadFacetCounts(branchId, "upstream_diff_status");
         Dictionary<string, int> qaCounts = LoadFacetCounts(branchId, "qa_severity");
+        Dictionary<string, int> recordCounts = LoadFacetCounts(branchId, "record_sig");
 
-        return new UnitPageResult(total, rows, stateCounts, diffCounts, qaCounts);
+        return new UnitPageResult(total, rows, stateCounts, diffCounts, qaCounts, recordCounts);
     }
 
     /// <summary>
@@ -62,7 +74,7 @@ public sealed partial class LocProjStore
             [new SqliteParameter("$bid", branchId)]);
 
         string recFilter = recordSigs.Count > 0
-            ? $"AND u.record_sig IN ({string.Join(",", recordSigs.Select((s, i) => $"$r{i}"))})"
+            ? $"AND u.record_sig IN ({string.Join(",", recordSigs.Select((_, i) => $"$r{i}"))})"
             : string.Empty;
 
         using SqliteCommand cmd = _conn.CreateCommand();
@@ -84,6 +96,33 @@ public sealed partial class LocProjStore
             cmd.Parameters.AddWithValue($"$r{i}", recordSigs[i]);
 
         return (ReadUnitList(cmd), protectedCount, pexLocked);
+    }
+
+    /// <summary>
+    /// Loads all units matching either an explicit ID list or the active filter (without paging limits).
+    /// </summary>
+    public IReadOnlyList<TranslationUnitRowDto> LoadUnitsForOperation(
+        string branchSlug,
+        BatchScopeKind scope,
+        IReadOnlyList<long>? unitIds,
+        UnitQueryFilter? filter)
+    {
+        long branchId = ResolveBranchId(branchSlug);
+        if (scope == BatchScopeKind.SelectedIds)
+            return LoadUnitsByIds(branchId, unitIds ?? []);
+
+        UnitQueryFilter effective = (filter ?? new UnitQueryFilter(branchSlug)) with { BranchSlug = branchSlug };
+        ValidateQueryFilter(effective);
+        List<SqliteParameter> parameters = [];
+        string whereClause = BuildFilterWhereClause(branchId, effective, parameters, out bool usesFts);
+        string fromClause = BuildFromClause(usesFts);
+
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = $"SELECT {UnitSelectColumns} {fromClause} {whereClause} ORDER BY u.unit_id ASC;";
+        foreach (SqliteParameter param in parameters)
+            cmd.Parameters.Add(new SqliteParameter(param.ParameterName, param.Value));
+
+        return ReadUnitList(cmd);
     }
 
     #endregion
@@ -113,10 +152,6 @@ public sealed partial class LocProjStore
     private List<TmMatchDto> QueryFuzzyTm(string sourceText)
     {
         if (string.IsNullOrWhiteSpace(sourceText) || sourceText.Length < 3)
-            return [];
-
-        string clean = new(sourceText.Where(char.IsLetterOrDigit).ToArray());
-        if (clean.Length < 3)
             return [];
 
         string query = string.Join(" OR ", sourceText.Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -152,9 +187,7 @@ public sealed partial class LocProjStore
     {
         if (a == b) return 1.0;
         int maxLen = Math.Max(a.Length, b.Length);
-        if (maxLen == 0) return 1.0;
-        int dist = LevenshteinDistance(a, b);
-        return Math.Max(0, 1.0 - (dist / (double)maxLen));
+        return maxLen == 0 ? 1.0 : Math.Max(0, 1.0 - (LevenshteinDistance(a, b) / (double)maxLen));
     }
 
     private static int LevenshteinDistance(string s, string t)
@@ -167,10 +200,7 @@ public sealed partial class LocProjStore
         {
             curr[0] = i;
             for (int j = 1; j <= m; j++)
-            {
-                int cost = s[i - 1] == t[j - 1] ? 0 : 1;
-                curr[j] = Math.Min(Math.Min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
-            }
+                curr[j] = Math.Min(Math.Min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + (s[i - 1] == t[j - 1] ? 0 : 1));
             (prev, curr) = (curr, prev);
         }
         return prev[m];
@@ -178,33 +208,121 @@ public sealed partial class LocProjStore
 
     #endregion
 
-    #region SQL Query Builders & Readers
+    #region Dynamic Filter & Search Builders
 
-    private const string UnitSelectColumns = """
-        u.unit_id, u.stable_unit_key, u.form_key, u.record_sig, u.edid, u.subrecord_sig, u.subrecord_index,
-        u.string_table_kind, u.pex_safety_tier, u.source_text, u.target_text, u.hitl_state,
-        u.upstream_diff_status, u.previous_source_text, u.qa_severity, u.qa_report_json,
-        u.speaker_form_key, u.quest_form_key, u.dial_form_key, u.fuz_duration_ms, u.reviewer_comment,
-        c.relative_path, u.updated_at_utc
-        """;
+    private static void ValidateQueryFilter(UnitQueryFilter filter)
+    {
+        if (filter.SearchMode == SearchMode.Regex && !string.IsNullOrWhiteSpace(filter.SearchQuery))
+        {
+            try { _ = new Regex(filter.SearchQuery, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250)); }
+            catch (ArgumentException ex) { throw new ArgumentException($"Invalid regular expression: {ex.Message}", ex); }
+        }
+    }
 
-    private static string BuildFtsJoin(string? searchQuery) =>
-        string.IsNullOrWhiteSpace(searchQuery)
-            ? "JOIN source_containers c ON c.container_id = u.container_id"
-            : "JOIN source_containers c ON c.container_id = u.container_id JOIN translation_units_fts fts ON fts.rowid = u.unit_id";
+    private static string BuildFromClause(bool usesFtsJoin) => usesFtsJoin
+        ? "FROM translation_units u JOIN source_containers c ON c.container_id = u.container_id JOIN translation_units_fts fts ON fts.rowid = u.unit_id"
+        : "FROM translation_units u JOIN source_containers c ON c.container_id = u.container_id";
 
-    private static string BuildFilterWhereClause(long branchId, UnitQueryFilter filter, List<SqliteParameter> p)
+    private static string BuildFilterWhereClause(long branchId, UnitQueryFilter filter, List<SqliteParameter> p, out bool usesFtsJoin)
     {
         StringBuilder sb = new("WHERE u.branch_id = $bid ");
         p.Add(new SqliteParameter("$bid", branchId));
 
-        if (!string.IsNullOrWhiteSpace(filter.SearchQuery))
+        usesFtsJoin = AppendSearchPredicate(filter, p, sb);
+        AppendFacetPredicates(filter, p, sb);
+        AppendTargetPresencePredicate(filter.TargetPresence, sb);
+        return sb.ToString();
+    }
+
+    private static bool AppendSearchPredicate(UnitQueryFilter filter, List<SqliteParameter> p, StringBuilder sb)
+    {
+        string raw = filter.SearchQuery?.Trim() ?? string.Empty;
+        if (raw.Length == 0)
+            return false;
+
+        if (filter.SearchMode == SearchMode.Fts5 && filter.SearchScope != SearchScope.Identity)
         {
-            string ftsTerm = $"\"{filter.SearchQuery.Replace("\"", "\"\"")}\"*";
-            sb.Append("AND translation_units_fts MATCH $fts ");
-            p.Add(new SqliteParameter("$fts", ftsTerm));
+            string? ftsExpr = BuildSafeFts5Query(raw);
+            if (!string.IsNullOrEmpty(ftsExpr))
+            {
+                string colPrefix = filter.SearchScope switch
+                {
+                    SearchScope.Source => "{source_text} : ",
+                    SearchScope.Target => "{target_text} : ",
+                    SearchScope.Notes => "{reviewer_comment} : ",
+                    _ => string.Empty
+                };
+                sb.Append("AND translation_units_fts MATCH $fts ");
+                p.Add(new SqliteParameter("$fts", $"{colPrefix}{ftsExpr}"));
+                return true;
+            }
         }
 
+        int cs = filter.CaseSensitive ? 1 : 0;
+        if (filter.SearchMode == SearchMode.Smart)
+            AppendSmartTokenPredicates(raw, filter.SearchScope, cs, p, sb);
+        else
+        {
+            string fn = filter.SearchMode switch
+            {
+                SearchMode.Regex => "mt_regex",
+                SearchMode.Exact => "mt_exact",
+                _ => "mt_contains"
+            };
+            p.Add(new SqliteParameter("$sq0", raw));
+            sb.Append($"AND ({BuildScopeExpr(filter.SearchScope, fn, "$sq0", cs)}) ");
+        }
+
+        return false;
+    }
+
+    private static void AppendSmartTokenPredicates(string raw, SearchScope scope, int cs, List<SqliteParameter> p, StringBuilder sb)
+    {
+        List<string> tokens = TokenizeSmartQuery(raw);
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            string param = $"$sq{i}";
+            p.Add(new SqliteParameter(param, tokens[i]));
+            sb.Append($"AND ({BuildScopeExpr(scope, "mt_contains", param, cs)}) ");
+        }
+    }
+
+    private static List<string> TokenizeSmartQuery(string query)
+    {
+        List<string> tokens = [];
+        foreach (Match m in Regex.Matches(query, "\"([^\"]+)\"|\\S+"))
+        {
+            string val = m.Groups[1].Success ? m.Groups[1].Value : m.Value;
+            if (!string.IsNullOrWhiteSpace(val))
+                tokens.Add(val);
+        }
+        return tokens;
+    }
+
+    private static string BuildScopeExpr(SearchScope scope, string fn, string paramName, int cs)
+    {
+        IReadOnlyList<string> cols = scope switch
+        {
+            SearchScope.Source => ["u.source_text"],
+            SearchScope.Target => ["u.target_text"],
+            SearchScope.Identity => ["u.form_key", "u.edid", "u.stable_unit_key", "(u.record_sig || ':' || u.subrecord_sig)"],
+            SearchScope.Notes => ["u.reviewer_comment"],
+            _ => ["u.source_text", "u.target_text", "u.edid", "u.form_key", "u.stable_unit_key", "(u.record_sig || ':' || u.subrecord_sig)", "u.reviewer_comment"]
+        };
+        return string.Join(" OR ", cols.Select(c => $"{fn}({c}, {paramName}, {cs}) = 1"));
+    }
+
+    private static string? BuildSafeFts5Query(string raw)
+    {
+        List<string> words = [];
+        foreach (Match m in Regex.Matches(raw, @"[\p{L}\p{N}_']+"))
+            words.Add($"\"{m.Value.Replace("\"", "\"\"")}\"*");
+
+        return words.Count == 0 ? null : string.Join(" AND ", words);
+    }
+
+    private static void AppendFacetPredicates(UnitQueryFilter filter, List<SqliteParameter> p, StringBuilder sb)
+    {
         if (filter.HitlStates is { Count: > 0 })
             sb.Append($"AND u.hitl_state IN ({string.Join(",", filter.HitlStates.Select(s => $"'{ToDbHitlState(s)}'"))}) ");
 
@@ -214,42 +332,88 @@ public sealed partial class LocProjStore
         if (filter.QaSeverities is { Count: > 0 })
             sb.Append($"AND u.qa_severity IN ({string.Join(",", filter.QaSeverities.Select(q => $"'{q.ToString().ToUpperInvariant()}'"))}) ");
 
+        if (filter.PexSafetyTiers is { Count: > 0 })
+            sb.Append($"AND u.pex_safety_tier IN ({string.Join(",", filter.PexSafetyTiers.Select(t => $"'{ToDbPexTier(t)}'"))}) ");
+
         if (filter.RecordSigs is { Count: > 0 })
-            sb.Append($"AND u.record_sig IN ({string.Join(",", filter.RecordSigs.Select(r => $"'{r.Replace("'", "")}'"))}) ");
+        {
+            string holders = string.Join(",", filter.RecordSigs.Select((sig, idx) =>
+            {
+                string key = $"$rs{idx}";
+                p.Add(new SqliteParameter(key, sig));
+                return key;
+            }));
+            sb.Append($"AND u.record_sig IN ({holders}) ");
+        }
 
         if (!string.IsNullOrWhiteSpace(filter.ContainerPath))
         {
             sb.Append("AND c.relative_path = $cpath ");
             p.Add(new SqliteParameter("$cpath", filter.ContainerPath));
         }
-
-        return sb.ToString();
     }
 
-    private List<TranslationUnitRowDto> LoadUnitRows(string whereClause, UnitQueryFilter filter, List<SqliteParameter> parameters)
+    private static void AppendTargetPresencePredicate(TargetPresenceFilter presence, StringBuilder sb)
+    {
+        string? clause = presence switch
+        {
+            TargetPresenceFilter.Empty => "u.target_text = ''",
+            TargetPresenceFilter.Translated => "u.target_text <> ''",
+            TargetPresenceFilter.IdenticalToSource => "u.target_text <> '' AND u.target_text = u.source_text",
+            TargetPresenceFilter.HasPlaceholders => "mt_regex(u.source_text, '<(?:Alias|Global|Token|mag|dur|bur|font)|\\[pagebreak\\]|%[-+#0]*\\d*(?:\\.\\d+)?[sdfox]|\\\\n', 0) = 1",
+            TargetPresenceFilter.HasPendingCandidates => "EXISTS (SELECT 1 FROM ai_candidates ac WHERE ac.unit_id = u.unit_id AND ac.status = 'PENDING_REVIEW')",
+            _ => null
+        };
+        if (clause is not null)
+            sb.Append($"AND ({clause}) ");
+    }
+
+    #endregion
+
+    #region Row & Context Readers
+
+    private List<TranslationUnitRowDto> LoadUnitRows(string fromClause, string whereClause, UnitQueryFilter filter, List<SqliteParameter> parameters)
     {
         string orderCol = filter.SortField switch
         {
             "formKey" => "u.form_key",
+            "edid" => "u.edid",
             "hitlState" => "u.hitl_state",
-            "recordSig" => "u.record_sig",
+            "diffStatus" => "u.upstream_diff_status",
+            "qaSeverity" => "u.qa_severity",
+            "recordSig" => "u.record_sig, u.subrecord_sig",
+            "sourceText" => "u.source_text",
+            "targetText" => "u.target_text",
             _ => "u.unit_id"
         };
         string dir = string.Equals(filter.SortDirection, "DESC", StringComparison.OrdinalIgnoreCase) ? "DESC" : "ASC";
 
         using SqliteCommand cmd = _conn.CreateCommand();
-        cmd.CommandText = $"""
-            SELECT {UnitSelectColumns}
-            FROM translation_units u
-            {BuildFtsJoin(filter.SearchQuery)}
-            {whereClause}
-            ORDER BY {orderCol} {dir}
-            LIMIT $lim OFFSET $off;
-            """;
+        cmd.CommandText = $"SELECT {UnitSelectColumns} {fromClause} {whereClause} ORDER BY {orderCol} {dir}, u.unit_id ASC LIMIT $lim OFFSET $off;";
         foreach (SqliteParameter param in parameters)
             cmd.Parameters.Add(new SqliteParameter(param.ParameterName, param.Value));
         cmd.Parameters.AddWithValue("$lim", Math.Clamp(filter.Limit, 1, 500));
         cmd.Parameters.AddWithValue("$off", Math.Max(0, filter.Offset));
+        return ReadUnitList(cmd);
+    }
+
+    private List<TranslationUnitRowDto> LoadUnitsByIds(long branchId, IReadOnlyList<long> unitIds)
+    {
+        if (unitIds.Count == 0)
+            return [];
+
+        string holders = string.Join(",", unitIds.Select((_, idx) => $"$id{idx}"));
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {UnitSelectColumns}
+            FROM translation_units u
+            JOIN source_containers c ON c.container_id = u.container_id
+            WHERE u.branch_id = $bid AND u.unit_id IN ({holders})
+            ORDER BY u.unit_id ASC;
+            """;
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        for (int i = 0; i < unitIds.Count; i++)
+            cmd.Parameters.AddWithValue($"$id{i}", unitIds[i]);
         return ReadUnitList(cmd);
     }
 
