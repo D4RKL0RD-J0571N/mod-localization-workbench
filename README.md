@@ -1,5 +1,7 @@
 # Mod Localization Workbench
 
+<p align="center"><img src="assets/icon/app-256.png" alt="Mod Localization Workbench icon" width="128" height="128"></p>
+
 A local-first, Human-in-the-Loop (HITL) localization workbench for **Skyrim Special Edition / Anniversary Edition** mods, built on a clean-room **.NET 9** binary engine, a portable **SQLite WAL + FTS5** project store (`.locproj`), and a high-density **React + TypeScript + CodeMirror 6** desktop UI hosted in **WebView2**.
 
 ---

@@ -31,11 +31,10 @@ public sealed class CliAgentProvider
         using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(DefaultTimeout);
 
-        await proc.StandardInput.WriteLineAsync(combinedPrompt.AsMemory(), timeoutCts.Token);
-        proc.StandardInput.Close();
-
         Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
         Task<string> stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+        await WritePromptSafeAsync(proc, combinedPrompt, timeoutCts.Token);
 
         await WaitForExitSafeAsync(proc, timeoutCts.Token);
         string stdout = await stdoutTask;
@@ -56,6 +55,23 @@ public sealed class CliAgentProvider
     {
         List<string> tokens = ProcessLaunchHelper.TokenizeArguments(template);
         return tokens.Select(t => t.Replace("{model}", modelId, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>
+    /// Writes the prompt to the child's stdin. A CLI that never reads stdin (or exits early) closes the pipe,
+    /// which surfaces as an <see cref="IOException"/>; that is not an error as long as the exit code and stdout are valid.
+    /// </summary>
+    private static async Task WritePromptSafeAsync(Process proc, string prompt, CancellationToken ct)
+    {
+        try
+        {
+            await proc.StandardInput.WriteLineAsync(prompt.AsMemory(), ct);
+            proc.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // Broken pipe: the process stopped reading stdin; its exit code and output decide the result.
+        }
     }
 
     private static async Task WaitForExitSafeAsync(Process proc, CancellationToken ct)
