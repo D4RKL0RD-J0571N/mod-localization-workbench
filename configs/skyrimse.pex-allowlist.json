@@ -56,6 +56,16 @@
     "GetINIFloat",
     "GetINIInt",
     "GetINIString",
-    "SetINIBool"
+    "SetINIBool",
+    "SetINIFloat",
+    "SetINIInt",
+    "SetINIString",
+    "GetGameSettingFloat",
+    "GetGameSettingInt",
+    "GetGameSettingString",
+    "SetGameSettingFloat",
+    "SetGameSettingInt",
+    "SetGameSettingString",
+    "SetGameSettingBool"
   ]
 }

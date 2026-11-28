@@ -231,6 +231,7 @@ public sealed partial class LocProjStore
         usesFtsJoin = AppendSearchPredicate(filter, p, sb);
         AppendFacetPredicates(filter, p, sb);
         AppendTargetPresencePredicate(filter.TargetPresence, sb);
+        AppendColumnQuickFilters(filter, p, sb);
         return sb.ToString();
     }
 
@@ -366,6 +367,24 @@ public sealed partial class LocProjStore
         };
         if (clause is not null)
             sb.Append($"AND ({clause}) ");
+    }
+
+    private static void AppendColumnQuickFilters(UnitQueryFilter filter, List<SqliteParameter> p, StringBuilder sb)
+    {
+        int cs = filter.CaseSensitive ? 1 : 0;
+        AppendColumnPredicate(filter.IdentityFilter, "(mt_contains(u.form_key, $cfId, $cs) = 1 OR mt_contains(u.edid, $cfId, $cs) = 1 OR mt_contains(u.stable_unit_key, $cfId, $cs) = 1)", "$cfId", cs, p, sb);
+        AppendColumnPredicate(filter.RecordFilter, "mt_contains((u.record_sig || ':' || u.subrecord_sig), $cfRec, $cs) = 1", "$cfRec", cs, p, sb);
+        AppendColumnPredicate(filter.SourceFilter, "mt_contains(u.source_text, $cfSrc, $cs) = 1", "$cfSrc", cs, p, sb);
+        AppendColumnPredicate(filter.TargetFilter, "mt_contains(u.target_text, $cfTgt, $cs) = 1", "$cfTgt", cs, p, sb);
+    }
+
+    private static void AppendColumnPredicate(string? raw, string sqlTemplate, string paramName, int cs, List<SqliteParameter> p, StringBuilder sb)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return;
+
+        p.Add(new SqliteParameter(paramName, raw.Trim()));
+        sb.Append($"AND {sqlTemplate.Replace("$cs", cs.ToString())} ");
     }
 
     #endregion

@@ -92,6 +92,26 @@ public static class SchemaInitializer
 
     private static void MigrateSchemaIfNeeded(SqliteConnection conn)
     {
+        EnsureColumnExists(conn, "source_containers", "source_file_path", "TEXT");
+        MigrateAiBatchJobsIfNeeded(conn);
+    }
+
+    private static void EnsureColumnExists(SqliteConnection conn, string tableName, string columnName, string columnDef)
+    {
+        using SqliteCommand info = conn.CreateCommand();
+        info.CommandText = $"PRAGMA table_info({tableName});";
+        using SqliteDataReader reader = info.ExecuteReader();
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+
+        ExecuteSql(conn, $"ALTER TABLE {tableName} ADD COLUMN {columnName} {columnDef};");
+    }
+
+    private static void MigrateAiBatchJobsIfNeeded(SqliteConnection conn)
+    {
         using SqliteCommand check = conn.CreateCommand();
         check.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ai_batch_jobs';";
         string? existingSql = check.ExecuteScalar() as string;
@@ -184,6 +204,7 @@ public static class SchemaInitializer
             sha256_hex          TEXT NOT NULL,
             tes4_flags          INTEGER,
             masters_json        TEXT NOT NULL DEFAULT '[]',
+            source_file_path    TEXT,
             imported_at_utc     TEXT NOT NULL,
             UNIQUE (branch_id, relative_path)
         );

@@ -86,9 +86,14 @@ public sealed partial class JsonRpcDispatcher : IDisposable
         "units.getContextInspector" => RequireStore().GetUnitInspector(GetString(p, "branchSlug"), p.GetProperty("unitId").GetInt64()),
         "units.saveEdit" => SaveEdit(p),
         "units.setHitlState" => SetHitlState(p),
+        "units.undo" => UndoLastOperation(p),
         "data.findReplace" => ExecuteFindReplace(p),
         "data.batchClean" => ExecuteBatchClean(p),
         "data.bulkTransition" => ExecuteBulkTransition(p),
+        "spreadsheet.propagateSameSource" => ExecutePropagateSameSource(p),
+        "spreadsheet.fillDown" => ExecuteFillDown(p),
+        "spreadsheet.paste" => ExecuteSpreadsheetPaste(p),
+        "spreadsheet.exportText" => ExportSpreadsheetText(p),
         "qa.runBranchCheck" => RunQa(p),
         "ai.detectConnections" => await DetectAiConnectionsAsync(),
         "ai.testConnection" => await TestAiConnectionAsync(p),
@@ -122,12 +127,22 @@ public sealed partial class JsonRpcDispatcher : IDisposable
         };
     }
 
-    private object SaveEdit(JsonElement p) => RequireStore().SaveHumanEdit(
-        GetString(p, "branchSlug"),
-        p.GetProperty("unitId").GetInt64(),
-        GetString(p, "targetText"),
-        GetString(p, "reviewerComment"),
-        p.TryGetProperty("approve", out JsonElement ap) && ap.GetBoolean());
+    private object SaveEdit(JsonElement p)
+    {
+        LocProjStore store = RequireStore();
+        string branchSlug = GetString(p, "branchSlug");
+        long unitId = p.GetProperty("unitId").GetInt64();
+        bool approve = p.TryGetProperty("approve", out JsonElement ap) && ap.GetBoolean();
+        TranslationUnitRowDto updated = store.SaveHumanEdit(branchSlug, unitId, GetString(p, "targetText"), GetString(p, "reviewerComment"), approve);
+
+        bool propagate = p.TryGetProperty("propagateSameSource", out JsonElement propEl) && propEl.GetBoolean();
+        if (!propagate || string.IsNullOrWhiteSpace(updated.TargetText))
+            return new { unit = updated, filledCount = 0 };
+
+        PropagateSameSourceResult prop = store.PropagateIdenticalSources(
+            new PropagateSameSourceRequest(branchSlug, unitId, AcrossAllBranches: false, ApprovePropagated: approve));
+        return new { unit = updated, filledCount = prop.FilledCount };
+    }
 
     private object SetHitlState(JsonElement p)
     {
@@ -154,33 +169,88 @@ public sealed partial class JsonRpcDispatcher : IDisposable
         LocProjStore store = RequireStore();
         ProjectSummaryDto project = store.GetProjectSummary();
         string branchSlug = GetString(p, "branchSlug");
-        string rawOut = GetString(p, "outputDir");
-        string outputDir = Path.IsPathRooted(rawOut)
-            ? rawOut
-            : Path.Combine(Path.GetDirectoryName(store.DatabasePath)!, string.IsNullOrWhiteSpace(rawOut) ? "release-build" : rawOut);
-
+        string profile = GetString(p, "profile");
+        string outputDir = ResolveExportOutputDir(store.DatabasePath, GetString(p, "outputDir"));
         HashSet<HitlState> exportStates = [HitlState.HumanEdited, HitlState.Approved, HitlState.Locked];
-        IReadOnlyList<TranslationUnitRowDto> units = store.LoadExportUnits(branchSlug, exportStates);
-        if (GetString(p, "profile") == "TMX")
-        {
-            string tmxPath = Path.Combine(outputDir, $"{branchSlug}.tmx");
-            InterchangeCodecs.ExportTmx(tmxPath, project.SourceLocale, project.TargetLocale, units);
-            return new { outputPath = tmxPath, exportedCount = units.Count };
-        }
 
-        BranchSummaryDto? branch = project.Branches.FirstOrDefault(b => b.BranchSlug == branchSlug);
-        string pluginName = Path.GetFileName(branch?.Containers.FirstOrDefault(c =>
-            c.EndsWith(".esp", StringComparison.OrdinalIgnoreCase) ||
-            c.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) ||
-            c.EndsWith(".esl", StringComparison.OrdinalIgnoreCase)) ?? "Plugin.esp");
+        if (profile is "TMX" or "CSV" or "TSV" or "LOCBUNDLE")
+            return ExportSingleFormat(store, project, branchSlug, profile, outputDir, exportStates);
 
         PexAllowlistRegistry allowlist = PexAllowlistRegistry.LoadFromFile();
+        List<BranchBuildInput> branchInputs = BuildBranchExportInputs(store, project, branchSlug, profile, exportStates);
+        string? optionalFolder = Directory.Exists(Path.Combine(outputDir, "03_Posters_ES")) ? "03_Posters_ES" : null;
+
         return ReleasePackageExporter.BuildDsdFomodPackage(
             outputDir, project.Name, "Translator", "1.0.0", "https://example.invalid",
-            $"Zero-ESP-overwrite DSD package for {project.Name}.", pluginName,
-            [new BranchBuildInput(branchSlug, $"01_{branchSlug}", branch?.DisplayName ?? branchSlug, "DSD Release", true, pluginName, project.TargetLocale, units)],
-            allowlist);
+            $"Zero-ESP-overwrite DSD package for {project.Name}.",
+            branchInputs.FirstOrDefault()?.PluginFileName ?? "Plugin.esp",
+            branchInputs, allowlist, optionalFolder);
     }
+
+    private static string ResolveExportOutputDir(string dbPath, string rawOut) =>
+        Path.IsPathRooted(rawOut)
+            ? rawOut
+            : Path.Combine(Path.GetDirectoryName(dbPath)!, string.IsNullOrWhiteSpace(rawOut) ? "release-build" : rawOut);
+
+    private static object ExportSingleFormat(
+        LocProjStore store, ProjectSummaryDto project, string branchSlug, string profile, string outputDir, HashSet<HitlState> exportStates)
+    {
+        IReadOnlyList<TranslationUnitRowDto> units = store.LoadExportUnits(branchSlug, exportStates);
+        string outPath = profile switch
+        {
+            "CSV" => Path.Combine(outputDir, $"{branchSlug}.csv"),
+            "TSV" => Path.Combine(outputDir, $"{branchSlug}.tsv"),
+            "LOCBUNDLE" => Path.Combine(outputDir, $"{branchSlug}.locbundle.json"),
+            _ => Path.Combine(outputDir, $"{branchSlug}.tmx")
+        };
+
+        if (profile == "CSV") InterchangeCodecs.ExportDelimited(outPath, units, ',');
+        else if (profile == "TSV") InterchangeCodecs.ExportDelimited(outPath, units, '\t');
+        else if (profile == "LOCBUNDLE") InterchangeCodecs.ExportLocBundle(outPath, project.Name, branchSlug, units);
+        else InterchangeCodecs.ExportTmx(outPath, project.SourceLocale, project.TargetLocale, units);
+        return new { outputPath = outPath, exportedCount = units.Count };
+    }
+
+    private static List<BranchBuildInput> BuildBranchExportInputs(
+        LocProjStore store, ProjectSummaryDto project, string activeBranchSlug, string profile, HashSet<HitlState> exportStates)
+    {
+        IEnumerable<BranchSummaryDto> branches = profile == "DSD_MULTI_BRANCH_FOMOD"
+            ? project.Branches
+            : project.Branches.Where(b => b.BranchSlug == activeBranchSlug);
+
+        return branches.Select((b, idx) =>
+        {
+            string plugin = Path.GetFileName(b.Containers.FirstOrDefault(c =>
+                c.EndsWith(".esp", StringComparison.OrdinalIgnoreCase) ||
+                c.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) ||
+                c.EndsWith(".esl", StringComparison.OrdinalIgnoreCase)) ?? "Plugin.esp");
+            string? pexPath = ResolveBranchPexPath(store, b.BranchSlug);
+            return new BranchBuildInput(
+                b.BranchSlug, $"{idx + 1:D2}_{b.BranchSlug}", b.DisplayName, $"DSD Release ({b.DisplayName})",
+                b.IsPrimary, plugin, project.TargetLocale, store.LoadExportUnits(b.BranchSlug, exportStates), pexPath);
+        }).ToList();
+    }
+
+    private static string? ResolveBranchPexPath(LocProjStore store, string branchSlug)
+    {
+        var pexEntry = store.GetBranchContainerPaths(branchSlug)
+            .FirstOrDefault(c => string.Equals(c.ContainerKind, "PEX", StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrEmpty(pexEntry.RelativePath))
+            return null;
+        if (!string.IsNullOrEmpty(pexEntry.SourceFilePath) && File.Exists(pexEntry.SourceFilePath))
+            return pexEntry.SourceFilePath;
+
+        string? dbDir = Path.GetDirectoryName(store.DatabasePath);
+        if (string.IsNullOrEmpty(dbDir) || !Directory.Exists(dbDir))
+            return null;
+
+        string fileName = Path.GetFileName(pexEntry.RelativePath);
+        return Directory.EnumerateFiles(dbDir, fileName, SearchOption.AllDirectories)
+            .FirstOrDefault(f => ComputeSha256Lower(f) == pexEntry.Sha256Hex);
+    }
+
+    private static string ComputeSha256Lower(string path) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
 
     private LocProjStore RequireStore() => _store ?? throw new InvalidOperationException("No .locproj project is currently open.");
 

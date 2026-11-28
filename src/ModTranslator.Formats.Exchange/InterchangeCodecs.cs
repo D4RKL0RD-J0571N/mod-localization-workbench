@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using ModTranslator.Domain.Models;
+using ModTranslator.Domain.Operations;
 
 namespace ModTranslator.Formats.Exchange;
 
@@ -106,6 +107,44 @@ public static class InterchangeCodecs
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
         File.WriteAllText(outputPath, JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
     }
+
+    /// <summary>
+    /// Exports translation units to UTF-8 (with BOM for Excel) CSV or TSV format.
+    /// </summary>
+    public static int ExportDelimited(string outputPath, IEnumerable<TranslationUnitRowDto> units, char delimiter)
+    {
+        string text = FormatDelimitedTable(units, delimiter, out int count);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
+        File.WriteAllText(outputPath, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        return count;
+    }
+
+    /// <summary>
+    /// Formats translation units into an in-memory CSV or TSV table string for clipboard or file export.
+    /// </summary>
+    public static string FormatDelimitedTable(IEnumerable<TranslationUnitRowDto> units, char delimiter, out int count)
+    {
+        StringBuilder sb = new();
+        sb.AppendLine(DelimitedTableCodec.FormatRow(
+            ["StableUnitKey", "FormKey", "EDID", "RecordSig", "SubrecordSig", "SourceText", "TargetText", "HitlState", "ReviewerComment"],
+            delimiter));
+        count = 0;
+        foreach (TranslationUnitRowDto u in units)
+        {
+            sb.AppendLine(DelimitedTableCodec.FormatRow(
+                [u.StableUnitKey, u.FormKey, u.Edid, u.RecordSig, u.SubrecordSig, u.SourceText, u.TargetText, u.HitlState.ToString(), u.ReviewerComment],
+                delimiter));
+            count++;
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Parses CSV or TSV rows using RFC 4180 multiline quoting rules.
+    /// </summary>
+    public static IReadOnlyList<string[]> ParseDelimitedRows(string rawText, char? forcedDelimiter = null) =>
+        DelimitedTableCodec.ParseRows(rawText, forcedDelimiter);
 
     #endregion
 }

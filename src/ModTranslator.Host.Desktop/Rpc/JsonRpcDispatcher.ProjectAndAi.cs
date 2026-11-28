@@ -107,7 +107,7 @@ public sealed partial class JsonRpcDispatcher
         {
             PexDocument pex = PexCallSiteAnalyzer.AnalyzeFile(filePath, PexAllowlistRegistry.LoadFromFile());
             return store.ImportContainerBundle(branchId, Path.Combine("scripts", Path.GetFileName(filePath)), ContainerKind.Pex,
-                pex.RawBytes.Length, pex.Sha256Hex, null, [], PexCallSiteAnalyzer.ToTranslationUnits(pex), [], []);
+                pex.RawBytes.Length, pex.Sha256Hex, null, [], PexCallSiteAnalyzer.ToTranslationUnits(pex), [], [], filePath);
         }
 
         if (ext == ".txt")
@@ -116,7 +116,7 @@ public sealed partial class JsonRpcDispatcher
         ContainerKind kind = ext switch { ".esm" => ContainerKind.Esm, ".esl" => ContainerKind.Esl, _ => ContainerKind.Esp };
         EspExtractionBundle esp = EspUnitExtractor.Extract(EspTlvReader.ReadFile(filePath), SubrecordRegistry.LoadFromFile());
         return store.ImportContainerBundle(branchId, Path.GetFileName(filePath), kind, esp.Document.FileLength, esp.Document.Sha256Hex,
-            esp.Document.Tes4Header.Flags, esp.Document.Masters, esp.Units, esp.Entities, esp.Edges);
+            esp.Document.Tes4Header.Flags, esp.Document.Masters, esp.Units, esp.Entities, esp.Edges, filePath);
     }
 
     private static (int, int, int, int) ImportSkyUiTxtContainer(LocProjStore store, long branchId, string filePath)
@@ -128,7 +128,7 @@ public sealed partial class JsonRpcDispatcher
             $"SKYUI|{Path.GetFileName(filePath)}|{kv.Key}", $"{idx + 1:X8}", "KYWD", kv.Key, "FULL", idx,
             StringTableKind.KeyValue, null, null, PexSafetyTier.Na, kv.Value,
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kv.Value))), null, null, null, null)).ToList();
-        return store.ImportContainerBundle(branchId, Path.GetFileName(filePath), ContainerKind.SkyUiTxt, raw.Length, sha, null, [], units, [], []);
+        return store.ImportContainerBundle(branchId, Path.GetFileName(filePath), ContainerKind.SkyUiTxt, raw.Length, sha, null, [], units, [], [], filePath);
     }
 
     #endregion

@@ -2,16 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorState } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, MatchDecorator, ViewPlugin, ViewUpdate, WidgetType, keymap } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { Check, Copy, Eraser, Flag, Lock, Save, Sparkles, Unlock } from 'lucide-react';
+import { Check, CheckSquare, Copy, Eraser, Flag, Lock, Save, Sparkles, Unlock } from 'lucide-react';
 import type { HitlState, TranslationUnitRowDto } from '../types/workbench';
+import { CopyableValue } from './CopyableValue';
 
 interface ProtectedTagEditorProps {
   unit?: TranslationUnitRowDto;
-  onSave: (unitId: number, targetText: string, comment: string, approve: boolean, advanceNext?: boolean) => Promise<void>;
+  onSave: (unitId: number, targetText: string, comment: string, approve: boolean, advanceNext?: boolean, propagateSameSource?: boolean) => Promise<void>;
   onSetState: (unitId: number, hitlState: HitlState) => Promise<void>;
 }
 
-const TOKEN_PATTERN = /<(?:Alias|Global|Token)[^>]*>|<(?:mag|dur|bur|font[^>]*)>|\[pagebreak\]|%[-+#0]*\d*(?:\.\d+)?[sdfox]|\\n/gi;
+const TOKEN_PATTERN = /<(?:Alias|Global|Token)[^>]*>|<(?:mag|dur|bur|font[^>]*)>|\[pagebreak\]|\{\d+(?::[^}\r\n]+)?\}|%[-+#0]*\d*(?:\.\d+)?[sdfox]|\\n/gi;
 
 class TokenPillWidget extends WidgetType {
   constructor(readonly tokenText: string) { super(); }
@@ -51,6 +52,7 @@ export function ProtectedTagEditor({ unit, onSave, onSetState }: ProtectedTagEdi
   const viewRef = useRef<EditorView | null>(null);
   const [draft, setDraft] = useState('');
   const [comment, setComment] = useState('');
+  const [autoPropagate, setAutoPropagate] = useState(false);
 
   const sourceTokens = useMemo(() => (unit ? Array.from(new Set(unit.sourceText.match(TOKEN_PATTERN) ?? [])) : []), [unit]);
 
@@ -102,27 +104,33 @@ export function ProtectedTagEditor({ unit, onSave, onSetState }: ProtectedTagEdi
     <section
       className="editor-dock"
       onKeyDown={(e) => {
-        if (isPexLocked || !e.ctrlKey) return;
-        if (e.key === 's') { e.preventDefault(); void onSave(unit.unitId, draft, comment, false); }
-        else if (e.key === 'Enter') { e.preventDefault(); void onSave(unit.unitId, draft, comment, true, true); }
+        if (isPexLocked) return;
+        if (e.ctrlKey && e.key === 's') { e.preventDefault(); void onSave(unit.unitId, draft, comment, false, false, autoPropagate); }
+        else if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); void onSave(unit.unitId, draft, comment, true, true, autoPropagate); }
+        else if (e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); void onSave(unit.unitId, unit.sourceText, comment, true, true, autoPropagate); }
       }}
     >
       <div className="grid-toolbar" style={{ minHeight: 34 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-          <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{unit.stableUnitKey}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <CopyableValue value={unit.stableUnitKey} className="mono" />
+          {unit.edid && <CopyableValue value={unit.edid} className="mono" />}
           {sourceTokens.map((tok) => (
-            <button key={tok} className="btn btn-sm" onClick={() => insertToken(tok)}>+ {tok}</button>
+            <button key={tok} type="button" className="btn btn-sm" onClick={() => insertToken(tok)}>+ {tok}</button>
           ))}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-          <input className="input" style={{ width: 155, height: 24 }} placeholder="Reviewer comment..." value={comment} onChange={(e) => setComment(e.target.value)} />
-          <button className="btn btn-sm" disabled={isPexLocked} onClick={() => replaceDraft(unit.sourceText)} title="Copy source text into target"><Copy size={12} /> Copy</button>
-          <button className="btn btn-sm" disabled={isPexLocked} onClick={cleanCurrent} title="Trim & collapse spaces"><Sparkles size={12} /> Clean</button>
-          <button className="btn btn-sm" disabled={isPexLocked} onClick={() => replaceDraft('')} title="Clear target text"><Eraser size={12} /> Clear</button>
-          <button className="btn btn-sm" disabled={isPexLocked || isLocked} onClick={() => void onSetState(unit.unitId, 'needsReview')}><Flag size={12} /> Review</button>
-          <button className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, draft, comment, false)} title="Ctrl+S"><Save size={12} /> Save</button>
-          <button className="btn btn-sm btn-primary" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, draft, comment, true, true)} title="Ctrl+Enter"><Check size={12} /> Approve &amp; Next</button>
-          <button className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSetState(unit.unitId, isLocked ? (unit.qaSeverity !== 'error' && draft.trim() ? 'approved' : 'humanEdited') : 'locked')}>
+          <label style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 3 }} title="Auto-fill identical untranslated source strings when saving">
+            <input type="checkbox" checked={autoPropagate} onChange={(e) => setAutoPropagate(e.target.checked)} /> Auto-Fill Same
+          </label>
+          <input className="input" style={{ width: 140, height: 24 }} placeholder="Reviewer comment..." value={comment} onChange={(e) => setComment(e.target.value)} />
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => replaceDraft(unit.sourceText)} title="Copy source into target draft"><Copy size={12} /> Copy</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, unit.sourceText, comment, true, true, autoPropagate)} title="Keep original source as final APPROVED translation & advance (Alt+C)"><CheckSquare size={12} /> Keep Original ✓</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={cleanCurrent} title="Trim & collapse spaces"><Sparkles size={12} /> Clean</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => replaceDraft('')} title="Clear target text"><Eraser size={12} /> Clear</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked || isLocked} onClick={() => void onSetState(unit.unitId, 'needsReview')}><Flag size={12} /> Review</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, draft, comment, false, false, autoPropagate)} title="Ctrl+S"><Save size={12} /> Save</button>
+          <button type="button" className="btn btn-sm btn-primary" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, draft, comment, true, true, autoPropagate)} title="Ctrl+Enter"><Check size={12} /> Approve &amp; Next</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSetState(unit.unitId, isLocked ? (unit.qaSeverity !== 'error' && draft.trim() ? 'approved' : 'humanEdited') : 'locked')}>
             {isLocked ? <Unlock size={12} /> : <Lock size={12} />} {isLocked ? 'Unlock' : 'Lock'}
           </button>
         </div>
@@ -130,7 +138,10 @@ export function ProtectedTagEditor({ unit, onSave, onSetState }: ProtectedTagEdi
 
       <div className="editor-columns">
         <div className="editor-col">
-          <div className="section-label" style={{ marginBottom: 0 }}>Source ({unit.previousSourceText ? 'Updated Upstream' : 'EN'})</div>
+          <div className="section-label" style={{ marginBottom: 0 }}>
+            <span>Source ({unit.previousSourceText ? 'Updated Upstream' : 'EN'})</span>
+            <CopyableValue value={unit.sourceText} label="Copy Source" mono={false} />
+          </div>
           <div className="source-box">
             {unit.previousSourceText && (
               <div style={{ marginBottom: 6, padding: 4, background: 'var(--diff-del-bg)', borderRadius: 4, fontSize: 12 }}>

@@ -1,14 +1,18 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace ModTranslator.AiGateway;
 
 /// <summary>
 /// Extracts structured batch translation JSON payloads from raw HTTP, CLI, or MCP tool responses,
-/// tolerating markdown code fences or surrounding conversational text.
+/// tolerating reasoning blocks, markdown code fences, or surrounding conversational text.
 /// </summary>
-public static class StructuredJsonExtractor
+public static partial class StructuredJsonExtractor
 {
     private static readonly JsonSerializerOptions ReadOpts = new() { PropertyNameCaseInsensitive = true };
+
+    [GeneratedRegex(@"<think>.*?</think>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex ThinkBlockRegex();
 
     #region Public Extraction API
 
@@ -20,7 +24,8 @@ public static class StructuredJsonExtractor
         if (string.IsNullOrWhiteSpace(rawText))
             return [];
 
-        string candidate = UnwrapMarkdownFence(rawText.Trim());
+        string cleaned = StripReasoningBlocks(rawText);
+        string candidate = UnwrapMarkdownFence(cleaned.Trim());
         if (TryDeserializeEnvelopeOrArray(candidate, out var direct))
             return direct;
 
@@ -34,6 +39,9 @@ public static class StructuredJsonExtractor
     #endregion
 
     #region JSON Normalization Helpers
+
+    private static string StripReasoningBlocks(string text) =>
+        ThinkBlockRegex().Replace(text, string.Empty);
 
     private static string UnwrapMarkdownFence(string text)
     {

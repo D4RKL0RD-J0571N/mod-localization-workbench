@@ -1,0 +1,253 @@
+using System.Text.Json;
+using ModTranslator.AiGateway;
+using ModTranslator.Domain.Models;
+using ModTranslator.Domain.Qa;
+
+namespace ModTranslator.Cli.Mcp;
+
+public sealed partial class LocProjMcpServer
+{
+    #region Tool Catalog Definitions
+
+    private static object[] BuildToolCatalog() =>
+    [
+        ToolDef("get_project_summary", "Returns project metadata, branches, imported containers, and translation progress.",
+            new { type = "object", properties = new { } }),
+        BuildSearchUnitsToolDef(),
+        ToolDef("get_unit_context", "Gets full speaker NPC, owning quest, dialogue topic thread, fuzzy TM, glossary hits, and QA report for one unit.",
+            new { type = "object", required = new[] { "branchSlug", "unitId" }, properties = new { branchSlug = new { type = "string" }, unitId = new { type = "integer" } } }),
+        BuildBatchForTranslationToolDef(),
+        ToolDef("list_glossary", "Lists all terminology rules (preferred, do-not-translate, forbidden).",
+            new { type = "object", properties = new { } }),
+        ToolDef("validate_translation_qa", "Runs deterministic QA linter on a proposed translation without saving.",
+            new { type = "object", required = new[] { "branchSlug", "unitId", "candidateText" }, properties = new { branchSlug = new { type = "string" }, unitId = new { type = "integer" }, candidateText = new { type = "string" } } }),
+        BuildSubmitCandidatesToolDef(),
+        ToolDef("list_asset_tasks", "Lists rasterized texture/asset localization QA tasks for a branch.",
+            new { type = "object", required = new[] { "branchSlug" }, properties = new { branchSlug = new { type = "string" } } }),
+        BuildUpdateAssetTaskToolDef(),
+        ToolDef("run_branch_qa", "Runs deterministic QA across a branch and returns summary counts plus top findings.",
+            new { type = "object", required = new[] { "branchSlug" }, properties = new { branchSlug = new { type = "string" } } })
+    ];
+
+    private static object BuildSearchUnitsToolDef() => ToolDef(
+        "search_units",
+        "Queries translation units by search mode, HITL state, QA severity, record type, or target status.",
+        new
+        {
+            type = "object",
+            required = new[] { "branchSlug" },
+            properties = new
+            {
+                branchSlug = new { type = "string" },
+                searchQuery = new { type = "string" },
+                searchMode = new { type = "string", @enum = new[] { "smart", "substring", "exact", "regex", "fts5" } },
+                searchScope = new { type = "string", @enum = new[] { "all", "source", "target", "identity", "notes" } },
+                hitlStates = new { type = "array", items = new { type = "string" } },
+                qaSeverities = new { type = "array", items = new { type = "string" } },
+                recordSigs = new { type = "array", items = new { type = "string" } },
+                pexSafetyTiers = new { type = "array", items = new { type = "string" } },
+                targetPresence = new { type = "string", @enum = new[] { "all", "empty", "translated", "identicalToSource", "hasPlaceholders", "hasPendingCandidates" } },
+                limit = new { type = "integer" },
+                offset = new { type = "integer" }
+            }
+        });
+
+    private static object BuildBatchForTranslationToolDef() => ToolDef(
+        "get_batch_for_translation",
+        "Fetches context-enriched untranslated or review-needed units alongside active glossary terms.",
+        new
+        {
+            type = "object",
+            required = new[] { "branchSlug" },
+            properties = new
+            {
+                branchSlug = new { type = "string" },
+                recordSigs = new { type = "array", items = new { type = "string" } },
+                limit = new { type = "integer" },
+                offset = new { type = "integer" },
+                onlyWithoutPendingCandidates = new { type = "boolean" },
+                includeNeedsReview = new { type = "boolean" }
+            }
+        });
+
+    private static object BuildSubmitCandidatesToolDef() => ToolDef(
+        "submit_translation_candidates",
+        "Submits AI-suggested translations into ai_candidates for human review (never overwrites APPROVED/LOCKED units).",
+        new
+        {
+            type = "object",
+            required = new[] { "branchSlug", "modelId", "items" },
+            properties = new
+            {
+                branchSlug = new { type = "string" },
+                modelId = new { type = "string" },
+                items = new
+                {
+                    type = "array",
+                    items = new
+                    {
+                        type = "object",
+                        required = new[] { "unit_id", "translated_text" },
+                        properties = new
+                        {
+                            unit_id = new { type = "integer" },
+                            translated_text = new { type = "string" },
+                            notes = new { type = "string" }
+                        }
+                    }
+                }
+            }
+        });
+
+    private static object BuildUpdateAssetTaskToolDef() => ToolDef(
+        "update_asset_task",
+        "Updates transcribed source text, approved target text, QA status, and notes for a rasterized asset task.",
+        new
+        {
+            type = "object",
+            required = new[] { "branchSlug", "assetTaskId", "transcribedSourceText", "approvedTargetText", "qaStatus" },
+            properties = new
+            {
+                branchSlug = new { type = "string" },
+                assetTaskId = new { type = "integer" },
+                transcribedSourceText = new { type = "string" },
+                approvedTargetText = new { type = "string" },
+                qaStatus = new { type = "string" },
+                notes = new { type = "string" }
+            }
+        });
+
+    private static object ToolDef(string name, string description, object inputSchema) =>
+        new { name, description, inputSchema };
+
+    #endregion
+
+    #region Tool Handlers
+
+    private UnitPageResult RunSearchTool(JsonElement args)
+    {
+        UnitQueryFilter filter = JsonSerializer.Deserialize<UnitQueryFilter>(args.GetRawText(), JsonOpts)
+            ?? throw new InvalidDataException("Invalid search_units arguments.");
+        int limit = filter.Limit <= 0 ? 50 : Math.Clamp(filter.Limit, 1, 250);
+        return _store.QueryUnitsPage(filter with { Limit = limit });
+    }
+
+    private object RunGetBatchTool(JsonElement args)
+    {
+        string branch = GetStr(args, "branchSlug");
+        int limit = args.TryGetProperty("limit", out var limEl) ? Math.Clamp(limEl.GetInt32(), 1, 100) : 30;
+        int offset = args.TryGetProperty("offset", out var offEl) ? Math.Max(0, offEl.GetInt32()) : 0;
+        bool includeNeedsReview = args.TryGetProperty("includeNeedsReview", out var nrEl) && nrEl.GetBoolean();
+        bool skipPending = !args.TryGetProperty("onlyWithoutPendingCandidates", out var spEl) || spEl.GetBoolean();
+        List<string>? recordSigs = args.TryGetProperty("recordSigs", out var rsEl) && rsEl.ValueKind == JsonValueKind.Array
+            ? rsEl.EnumerateArray().Select(x => x.GetString() ?? string.Empty).Where(s => s.Length > 0).ToList()
+            : null;
+
+        HitlState[] states = includeNeedsReview ? [HitlState.Untranslated, HitlState.NeedsReview] : [HitlState.Untranslated];
+        UnitPageResult page = _store.QueryUnitsPage(new UnitQueryFilter(
+            branch, offset, limit * 2, HitlStates: states, RecordSigs: recordSigs, SortField: "unitId"));
+
+        List<object> batch = BuildEnrichedBatch(branch, page.Rows, limit, skipPending, out string corpus);
+        IReadOnlyList<GlossaryTermDto> activeGlossary = DeterministicQaLinter.SliceMatchingTerms(corpus, _store.LoadAllGlossaryTerms());
+        return new { branchSlug = branch, totalMatched = page.TotalMatched, returned = batch.Count, activeGlossary, units = batch };
+    }
+
+    private List<object> BuildEnrichedBatch(string branch, IReadOnlyList<TranslationUnitRowDto> rows, int limit, bool skipPending, out string corpus)
+    {
+        List<object> batch = [];
+        List<string> texts = [];
+        foreach (TranslationUnitRowDto row in rows)
+        {
+            if (batch.Count >= limit) break;
+            if (row.PexSafetyTier == PexSafetyTier.Tier3StructuralLocked || row.DiffStatus == UpstreamDiffStatus.Removed) continue;
+
+            UnitContextInspectorDto ctx = _store.GetUnitInspector(branch, row.UnitId);
+            if (skipPending && ctx.AiCandidates.Any(c => c.Status == "PENDING_REVIEW")) continue;
+
+            texts.Add(row.SourceText);
+            batch.Add(new
+            {
+                unitId = row.UnitId,
+                record = $"{row.RecordSig}:{row.SubrecordSig}",
+                edid = row.Edid,
+                formKey = row.FormKey,
+                pexSafetyTier = row.PexSafetyTier,
+                sourceText = row.SourceText,
+                currentTargetText = row.TargetText,
+                speakerName = ctx.Speaker?.DisplayName ?? ctx.Speaker?.Edid,
+                speakerGender = ctx.Speaker?.Gender,
+                questName = ctx.Quest?.DisplayName ?? ctx.Quest?.Edid,
+                topicTitle = ctx.TopicTitle,
+                callSiteNote = ctx.CallSiteNote
+            });
+        }
+
+        corpus = string.Join('\n', texts);
+        return batch;
+    }
+
+    private object RunValidateQaTool(JsonElement args)
+    {
+        string branch = GetStr(args, "branchSlug");
+        long unitId = args.GetProperty("unitId").GetInt64();
+        string candidate = GetStr(args, "candidateText");
+        TranslationUnitRowDto u = _store.GetUnitInspector(branch, unitId).Unit;
+        IReadOnlyList<QaIssue> issues = _qa.Validate(u.RecordSig, u.SubrecordSig, u.StringTableKind, u.PexSafetyTier, u.SourceText, candidate, u.FuzDurationMs, _store.LoadAllGlossaryTerms());
+        return new { qaPassed = DeterministicQaLinter.GetMaxSeverity(issues) != QaSeverity.Error, issues };
+    }
+
+    private object RunSubmitCandidatesTool(JsonElement args)
+    {
+        string branch = GetStr(args, "branchSlug");
+        string modelId = GetStr(args, "modelId", "mcp-agent");
+        long branchId = _store.GetProjectSummary().Branches.First(b => b.BranchSlug == branch).BranchId;
+        IReadOnlyList<GlossaryTermDto> glossary = _store.LoadAllGlossaryTerms();
+
+        List<AiStructuredTranslationItem> submitted = ParseSubmittedItems(args);
+        List<(long UnitId, string Text, string Notes, bool QaPassed, string QaJson, int InTok, int OutTok)> batch = [];
+        int skippedProtected = 0;
+
+        foreach (var item in submitted)
+        {
+            TranslationUnitRowDto u = _store.GetUnitInspector(branch, item.UnitId).Unit;
+            if (u.HitlState is HitlState.Approved or HitlState.Locked || u.PexSafetyTier == PexSafetyTier.Tier3StructuralLocked)
+            {
+                skippedProtected++;
+                continue;
+            }
+
+            IReadOnlyList<QaIssue> issues = _qa.Validate(u.RecordSig, u.SubrecordSig, u.StringTableKind, u.PexSafetyTier, u.SourceText, item.TranslatedText, u.FuzDurationMs, glossary);
+            bool passed = DeterministicQaLinter.GetMaxSeverity(issues) != QaSeverity.Error;
+            batch.Add((item.UnitId, item.TranslatedText, item.Notes ?? string.Empty, passed, JsonSerializer.Serialize(issues, JsonOpts), 0, item.TranslatedText.Length / 4));
+        }
+
+        string jobId = $"mcp-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
+        if (batch.Count > 0)
+            _store.InsertAiCandidatesAsGateway(jobId, branchId, AiProviderMappings.ToDbProviderKind(AiProviderKind.McpServer), modelId, batch.Count, 0, batch);
+
+        return new { jobId, candidatesStored = batch.Count, skippedProtected };
+    }
+
+    private object RunUpdateAssetTaskTool(JsonElement args)
+    {
+        string branch = GetStr(args, "branchSlug");
+        long taskId = args.GetProperty("assetTaskId").GetInt64();
+        _store.UpdateAssetTask(taskId, GetStr(args, "transcribedSourceText"), GetStr(args, "approvedTargetText"), GetStr(args, "qaStatus"), GetStr(args, "notes"));
+        return _store.LoadAssetTasks(branch);
+    }
+
+    private object RunBranchQaTool(JsonElement args)
+    {
+        string branch = GetStr(args, "branchSlug");
+        (int checkedCount, int errors, int warnings) = _store.RunQaAcrossBranch(branch);
+        UnitPageResult findings = _store.QueryUnitsPage(new UnitQueryFilter(branch, 0, 50, QaSeverities: [QaSeverity.Error, QaSeverity.Warn]));
+        return new { checkedCount, errors, warnings, topFindings = findings.Rows };
+    }
+
+    private static List<AiStructuredTranslationItem> ParseSubmittedItems(JsonElement args) =>
+        args.TryGetProperty("items", out var arr)
+            ? JsonSerializer.Deserialize<List<AiStructuredTranslationItem>>(arr.GetRawText(), JsonOpts) ?? []
+            : [];
+
+    #endregion
+}

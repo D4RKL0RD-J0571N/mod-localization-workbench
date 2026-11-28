@@ -10,6 +10,7 @@ import type {
   ReplaceTargetField,
   UnitQueryFilter
 } from '../types/workbench';
+import { PreviewResultList, SpreadsheetTabPanel } from './SpreadsheetTabPanel';
 
 interface DataOpsModalProps {
   branchSlug: string;
@@ -17,35 +18,11 @@ interface DataOpsModalProps {
   glossary: GlossaryTermDto[];
   selectedIds: number[];
   activeFilter: UnitQueryFilter;
+  initialTab?: 'replace' | 'clean' | 'spreadsheet' | 'workspace' | 'glossary';
+  initialPasteText?: string;
   onClose: () => void;
   onDataChanged: (message: string, projectChanged?: boolean, openedNewProject?: boolean) => Promise<void>;
   onGlossaryUpdated: (glossary: GlossaryTermDto[]) => void;
-}
-
-function PreviewResultList({ result }: { result: DataOperationResult | null }) {
-  if (!result) return null;
-  return (
-    <div className="card">
-      <div className="mono" style={{ fontSize: 11, marginBottom: 6 }}>
-        {result.dryRun ? 'DRY RUN PREVIEW' : 'APPLIED'} · Evaluated: {result.totalEvaluated} | Modified: {result.modifiedCount} | Protected Skipped: {result.skippedProtectedCount} | QA Guarded: {result.skippedQaGuardCount}
-      </div>
-      <div className="preview-list">
-        {result.previews.map((p, idx) => (
-          <div key={`${p.unitId}-${idx}`} className="card" style={{ padding: 6, fontSize: 11 }}>
-            <div className="mono" style={{ color: 'var(--text-secondary)' }}>
-              #{p.unitId} ({p.edid || p.formKey}) · {p.prevState} → {p.nextState} {p.skippedReason ? `· SKIPPED: ${p.skippedReason}` : ''}
-            </div>
-            {!p.skippedReason && (
-              <>
-                <div style={{ background: 'var(--diff-del-bg)', padding: '2px 4px', marginTop: 3 }}>- {p.beforeText || '(empty)'}</div>
-                <div style={{ background: 'var(--diff-add-bg)', padding: '2px 4px', marginTop: 2 }}>+ {p.afterText || '(empty)'}</div>
-              </>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function FindReplacePanel({ branchSlug, scope, selectedIds, activeFilter, onApplied }: {
@@ -146,14 +123,15 @@ function CleanAndStatePanel({ branchSlug, scope, selectedIds, activeFilter, onAp
         <label><input type="checkbox" checked={allowApprovedEdit} onChange={(e) => setAllowApprovedEdit(e.target.checked)} /> Allow Approved Edits</label>
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button className="btn" disabled={busy} onClick={() => void runClean(true)}>Preview Clean</button>
-        <button className="btn btn-primary" disabled={busy} onClick={() => void runClean(false)}>Apply Clean</button>
-        <button className="btn" disabled={busy} onClick={() => void runBulk('approveQaClean')}>Approve QA-Clean</button>
-        <button className="btn" disabled={busy} onClick={() => void runBulk('acceptCleanAiCandidates')}>Accept QA-Clean AI</button>
-        <button className="btn" disabled={busy} onClick={() => void runBulk('markNeedsReview')}>Mark Review</button>
-        <button className="btn" disabled={busy} onClick={() => void runBulk('lock')}>Lock</button>
-        <button className="btn" disabled={busy} onClick={() => void runBulk('unlock')}>Unlock</button>
-        <button className="btn btn-danger" disabled={busy} onClick={() => void runBulk('resetUntranslated')}>Reset Untranslated</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void runClean(true)}>Preview Clean</button>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void runClean(false)}>Apply Clean</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void runBulk('copySourceAndApprove')}>= Source &amp; Approve</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void runBulk('approveQaClean')}>Approve QA-Clean</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void runBulk('acceptCleanAiCandidates')}>Accept QA-Clean AI</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void runBulk('markNeedsReview')}>Mark Review</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void runBulk('lock')}>Lock</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void runBulk('unlock')}>Unlock</button>
+        <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void runBulk('resetUntranslated')}>Reset Untranslated</button>
       </div>
       <PreviewResultList result={preview} />
     </div>
@@ -271,9 +249,9 @@ function GlossaryPanel({ glossary, onGlossaryUpdated }: {
   );
 }
 
-/** Unified Data Operations modal covering Find/Replace, Clean, Bulk HITL transitions, Containers, and Glossary. */
+/** Unified Data Operations modal covering Find/Replace, Clean, Spreadsheet Paste, Containers, and Glossary. */
 export function DataOperationsModal(props: DataOpsModalProps) {
-  const [tab, setTab] = useState<'replace' | 'clean' | 'workspace' | 'glossary'>('replace');
+  const [tab, setTab] = useState<'replace' | 'clean' | 'spreadsheet' | 'workspace' | 'glossary'>(props.initialTab ?? 'replace');
   const [scope, setScope] = useState<BatchScopeKind>(props.selectedIds.length > 0 ? 'selectedIds' : 'currentFilter');
   const [error, setError] = useState('');
 
@@ -287,17 +265,18 @@ export function DataOperationsModal(props: DataOpsModalProps) {
       <div className="modal-box modal-box-wide">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3 style={{ margin: 0 }}>Data Operations &amp; Workspace Manager ({props.branchSlug})</h3>
-          <button className="btn btn-sm" onClick={props.onClose}>Close</button>
+          <button type="button" className="btn btn-sm" onClick={props.onClose}>Close</button>
         </div>
 
         <div className="tabs-bar">
-          <button className={`tab-btn ${tab === 'replace' ? 'active' : ''}`} onClick={() => setTab('replace')}>Find &amp; Replace</button>
-          <button className={`tab-btn ${tab === 'clean' ? 'active' : ''}`} onClick={() => setTab('clean')}>Clean &amp; Bulk State</button>
-          <button className={`tab-btn ${tab === 'workspace' ? 'active' : ''}`} onClick={() => setTab('workspace')}>Project &amp; Files</button>
-          <button className={`tab-btn ${tab === 'glossary' ? 'active' : ''}`} onClick={() => setTab('glossary')}>Glossary ({props.glossary.length})</button>
+          <button type="button" className={`tab-btn ${tab === 'replace' ? 'active' : ''}`} onClick={() => setTab('replace')}>Find &amp; Replace</button>
+          <button type="button" className={`tab-btn ${tab === 'clean' ? 'active' : ''}`} onClick={() => setTab('clean')}>Clean &amp; Bulk State</button>
+          <button type="button" className={`tab-btn ${tab === 'spreadsheet' ? 'active' : ''}`} onClick={() => setTab('spreadsheet')}>Spreadsheet (TSV/CSV)</button>
+          <button type="button" className={`tab-btn ${tab === 'workspace' ? 'active' : ''}`} onClick={() => setTab('workspace')}>Project &amp; Files</button>
+          <button type="button" className={`tab-btn ${tab === 'glossary' ? 'active' : ''}`} onClick={() => setTab('glossary')}>Glossary ({props.glossary.length})</button>
         </div>
 
-        {(tab === 'replace' || tab === 'clean') && (
+        {(tab === 'replace' || tab === 'clean' || tab === 'spreadsheet') && (
           <div style={{ display: 'flex', gap: 12, fontSize: 12, alignItems: 'center' }}>
             <strong>Scope:</strong>
             <label>
@@ -314,6 +293,17 @@ export function DataOperationsModal(props: DataOpsModalProps) {
         {error && <div className="card pill-qa-error">{error}</div>}
         {tab === 'replace' && <FindReplacePanel branchSlug={props.branchSlug} scope={scope} selectedIds={props.selectedIds} activeFilter={props.activeFilter} onApplied={handleBatchDone} />}
         {tab === 'clean' && <CleanAndStatePanel branchSlug={props.branchSlug} scope={scope} selectedIds={props.selectedIds} activeFilter={props.activeFilter} onApplied={handleBatchDone} />}
+        {tab === 'spreadsheet' && (
+          <SpreadsheetTabPanel
+            branchSlug={props.branchSlug}
+            scope={scope}
+            selectedIds={props.selectedIds}
+            activeFilter={props.activeFilter}
+            initialPasteText={props.initialPasteText}
+            onApplied={handleBatchDone}
+            onStatusMsg={(msg) => props.onDataChanged(msg)}
+          />
+        )}
         {tab === 'workspace' && <WorkspaceManagePanel branchSlug={props.branchSlug} project={props.project} onDataChanged={props.onDataChanged} />}
         {tab === 'glossary' && <GlossaryPanel glossary={props.glossary} onGlossaryUpdated={props.onGlossaryUpdated} />}
       </div>

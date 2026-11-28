@@ -28,7 +28,18 @@ public enum BulkTransitionAction
     Lock,
     Unlock,
     ResetUntranslated,
-    AcceptCleanAiCandidates
+    AcceptCleanAiCandidates,
+    CopySourceAndApprove
+}
+
+/// <summary>
+/// Matching strategy for spreadsheet clipboard/TSV/CSV paste operations.
+/// </summary>
+public enum SpreadsheetPasteMode
+{
+    AutoDetect,
+    KeyedRows,
+    PositionalTargets
 }
 
 /// <summary>
@@ -81,7 +92,55 @@ public sealed record BulkStateTransitionRequest(
     IReadOnlyList<long>? UnitIds,
     UnitQueryFilter? Filter,
     BulkTransitionAction Action,
+    bool DryRun = false,
+    bool AllowApprovedEdit = false);
+
+/// <summary>
+/// Request payload for pasting Excel/TSV/CSV rows into the workbench grid.
+/// </summary>
+public sealed record SpreadsheetPasteRequest(
+    string BranchSlug,
+    SpreadsheetPasteMode Mode,
+    string RawText,
+    IReadOnlyList<long>? TargetUnitIds = null,
+    bool ApproveApplied = false,
+    bool AllowApprovedEdit = false,
+    bool EnforcePlaceholderParity = true,
+    bool DryRun = true);
+
+/// <summary>
+/// Request payload for propagating non-empty translations to identical untranslated source strings.
+/// </summary>
+public sealed record PropagateSameSourceRequest(
+    string BranchSlug,
+    long? SeedUnitId = null,
+    bool AcrossAllBranches = false,
+    bool ApprovePropagated = false);
+
+/// <summary>
+/// Result summary returned by identical-source propagation.
+/// </summary>
+public sealed record PropagateSameSourceResult(
+    int FilledCount,
+    int BranchesTouched);
+
+/// <summary>
+/// Request payload for Excel-style Fill Down across ordered checked unit IDs.
+/// </summary>
+public sealed record FillDownRequest(
+    string BranchSlug,
+    IReadOnlyList<long> OrderedUnitIds,
+    bool ApproveApplied = false,
+    bool AllowApprovedEdit = false,
     bool DryRun = false);
+
+/// <summary>
+/// Result summary returned by atomic revision-log Undo.
+/// </summary>
+public sealed record UndoOperationResult(
+    int RevertedCount,
+    long? FocusUnitId,
+    string Summary);
 
 /// <summary>
 /// Per-unit before/after preview entry returned by dry-run or completed batch operations.

@@ -14,7 +14,15 @@ export type SearchScope = 'all' | 'source' | 'target' | 'identity' | 'notes';
 export type TargetPresenceFilter = 'all' | 'empty' | 'translated' | 'identicalToSource' | 'hasPlaceholders' | 'hasPendingCandidates';
 export type BatchScopeKind = 'selectedIds' | 'currentFilter';
 export type ReplaceTargetField = 'targetText' | 'reviewerComment';
-export type BulkTransitionAction = 'approveQaClean' | 'markNeedsReview' | 'lock' | 'unlock' | 'resetUntranslated' | 'acceptCleanAiCandidates';
+export type BulkTransitionAction =
+  | 'approveQaClean'
+  | 'markNeedsReview'
+  | 'lock'
+  | 'unlock'
+  | 'resetUntranslated'
+  | 'acceptCleanAiCandidates'
+  | 'copySourceAndApprove';
+export type SpreadsheetPasteMode = 'autoDetect' | 'keyedRows' | 'positionalTargets';
 
 export interface BranchSummaryDto {
   branchId: number;
@@ -98,6 +106,10 @@ export interface UnitQueryFilter {
   caseSensitive: boolean;
   targetPresence: TargetPresenceFilter;
   pexSafetyTiers?: PexSafetyTier[] | null;
+  identityFilter?: string | null;
+  recordFilter?: string | null;
+  sourceFilter?: string | null;
+  targetFilter?: string | null;
 }
 
 export interface UnitPageResult {
@@ -191,4 +203,22 @@ export interface DataOperationResult {
   skippedQaGuardCount: number;
   dryRun: boolean;
   previews: DataOperationPreviewItem[];
+}
+
+export interface PropagateSameSourceResult {
+  filledCount: number;
+  branchesTouched: number;
+}
+
+export interface UndoOperationResult {
+  revertedCount: number;
+  focusUnitId?: number | null;
+  summary: string;
+}
+
+export interface ContextMenuState {
+  x: number;
+  y: number;
+  selectedText: string;
+  unit?: TranslationUnitRowDto;
 }

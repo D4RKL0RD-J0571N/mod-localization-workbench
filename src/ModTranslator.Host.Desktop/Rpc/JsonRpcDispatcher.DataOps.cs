@@ -1,12 +1,13 @@
 using System.Text.Json;
 using ModTranslator.Domain.Models;
+using ModTranslator.Formats.Exchange;
 using ModTranslator.Persistence.Sqlite;
 
 namespace ModTranslator.Host.Desktop.Rpc;
 
 public sealed partial class JsonRpcDispatcher
 {
-    #region Batch Data Operations
+    #region Batch Data & Spreadsheet Operations
 
     private DataOperationResult ExecuteFindReplace(JsonElement p)
     {
@@ -24,6 +25,44 @@ public sealed partial class JsonRpcDispatcher
     {
         BulkStateTransitionRequest req = Deserialize<BulkStateTransitionRequest>(p);
         return RequireStore().ExecuteBulkStateTransition(req);
+    }
+
+    private PropagateSameSourceResult ExecutePropagateSameSource(JsonElement p)
+    {
+        PropagateSameSourceRequest req = Deserialize<PropagateSameSourceRequest>(p);
+        return RequireStore().PropagateIdenticalSources(req);
+    }
+
+    private DataOperationResult ExecuteFillDown(JsonElement p)
+    {
+        FillDownRequest req = Deserialize<FillDownRequest>(p);
+        return RequireStore().ExecuteFillDown(req);
+    }
+
+    private DataOperationResult ExecuteSpreadsheetPaste(JsonElement p)
+    {
+        SpreadsheetPasteRequest req = Deserialize<SpreadsheetPasteRequest>(p);
+        return RequireStore().ExecuteSpreadsheetPaste(req);
+    }
+
+    private UndoOperationResult UndoLastOperation(JsonElement p) =>
+        RequireStore().UndoLastOperation(GetString(p, "branchSlug"));
+
+    private object ExportSpreadsheetText(JsonElement p)
+    {
+        string branchSlug = GetString(p, "branchSlug");
+        BatchScopeKind scope = Enum.TryParse<BatchScopeKind>(GetString(p, "scope"), true, out var sc) ? sc : BatchScopeKind.CurrentFilter;
+        IReadOnlyList<long>? unitIds = p.TryGetProperty("unitIds", out var uEl) && uEl.ValueKind == JsonValueKind.Array
+            ? uEl.EnumerateArray().Select(x => x.GetInt64()).ToList()
+            : null;
+        UnitQueryFilter? filter = p.TryGetProperty("filter", out var fEl) && fEl.ValueKind == JsonValueKind.Object
+            ? Deserialize<UnitQueryFilter>(fEl)
+            : null;
+        char delimiter = string.Equals(GetString(p, "format"), "csv", StringComparison.OrdinalIgnoreCase) ? ',' : '\t';
+
+        IReadOnlyList<TranslationUnitRowDto> units = RequireStore().LoadUnitsForOperation(branchSlug, scope, unitIds, filter);
+        string text = InterchangeCodecs.FormatDelimitedTable(units, delimiter, out int count);
+        return new { text, count };
     }
 
     #endregion

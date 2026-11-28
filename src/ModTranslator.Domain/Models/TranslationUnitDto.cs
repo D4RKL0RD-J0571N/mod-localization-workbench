@@ -77,7 +77,11 @@ public sealed record UnitQueryFilter(
     SearchScope SearchScope = SearchScope.All,
     bool CaseSensitive = false,
     TargetPresenceFilter TargetPresence = TargetPresenceFilter.All,
-    IReadOnlyList<PexSafetyTier>? PexSafetyTiers = null);
+    IReadOnlyList<PexSafetyTier>? PexSafetyTiers = null,
+    string? IdentityFilter = null,
+    string? RecordFilter = null,
+    string? SourceFilter = null,
+    string? TargetFilter = null);
 
 /// <summary>
 /// Paged response payload containing rows and live facet counters.

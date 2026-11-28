@@ -152,6 +152,22 @@ public sealed partial class LocProjStore : IDisposable
         return containers;
     }
 
+    /// <summary>
+    /// Returns container metadata including stored origin disk paths for a branch.
+    /// </summary>
+    public IReadOnlyList<(string RelativePath, string ContainerKind, string Sha256Hex, string? SourceFilePath)> GetBranchContainerPaths(string branchSlug)
+    {
+        long branchId = ResolveBranchId(branchSlug);
+        List<(string, string, string, string?)> items = [];
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = "SELECT relative_path, container_kind, sha256_hex, source_file_path FROM source_containers WHERE branch_id = $bid ORDER BY container_id ASC;";
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        while (r.Read())
+            items.Add((r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)));
+        return items;
+    }
+
     #endregion
 
     #region Branch Import, 4-Way Diff, & Legacy Hydration
@@ -169,12 +185,13 @@ public sealed partial class LocProjStore : IDisposable
         IReadOnlyList<string> masters,
         IReadOnlyList<ExtractedTranslationUnit> units,
         IReadOnlyList<ContextEntity> entities,
-        IReadOnlyList<ContextEdge> edges)
+        IReadOnlyList<ContextEdge> edges,
+        string? sourceFilePath = null)
     {
         using SqliteTransaction tx = _conn.BeginTransaction();
         SetActorContext(ActorKind.UpstreamDiff, "upstream-import", allowProtectedEdit: true, tx);
 
-        long containerId = UpsertContainer(branchId, relativePath, containerKind, byteSize, sha256Hex, tes4Flags, masters, tx);
+        long containerId = UpsertContainer(branchId, relativePath, containerKind, byteSize, sha256Hex, tes4Flags, masters, sourceFilePath, tx);
         InsertContextGraph(branchId, entities, edges, tx);
         (int added, int unchanged, int modified, int removed) = UpsertUnitsWithDiff(branchId, containerId, units, tx);
 
@@ -183,27 +200,28 @@ public sealed partial class LocProjStore : IDisposable
     }
 
     /// <summary>
-    /// Hydrates <see cref="HitlState.HumanEdited"/> translations onto a branch from an older translated plugin
-    /// by matching canonical <c>StableUnitKey</c> where translated text differs from current English source.
+    /// Hydrates translations onto a branch from an older translated plugin,
+    /// marking units with tag-parity QA errors as <see cref="HitlState.NeedsReview"/>.
     /// </summary>
     public int HydrateFromLegacyUnits(
         long branchId,
         IReadOnlyList<ExtractedTranslationUnit> legacyTranslatedUnits,
         string actorLabel)
     {
+        IReadOnlyList<GlossaryTermDto> terms = LoadAllGlossaryTerms();
         using SqliteTransaction tx = _conn.BeginTransaction();
         SetActorContext(ActorKind.PluginPairHarvest, actorLabel, allowProtectedEdit: false, tx);
 
-        Dictionary<string, string> existing = LoadUntranslatedSourceMap(branchId, tx);
+        Dictionary<string, UntranslatedUnitSeed> existing = LoadUntranslatedSeedMap(branchId, tx);
         int hydrated = 0;
 
         foreach (ExtractedTranslationUnit legacy in legacyTranslatedUnits)
         {
             if (string.IsNullOrWhiteSpace(legacy.SourceText)) continue;
-            if (!existing.TryGetValue(legacy.StableUnitKey, out string? currentEn)) continue;
-            if (string.Equals(legacy.SourceText, currentEn, StringComparison.Ordinal)) continue;
+            if (!existing.TryGetValue(legacy.StableUnitKey, out UntranslatedUnitSeed? seed)) continue;
+            if (string.Equals(legacy.SourceText, seed.SourceText, StringComparison.Ordinal)) continue;
 
-            ApplyHydratedTranslation(branchId, legacy.StableUnitKey, legacy.SourceText, actorLabel, tx);
+            ApplyHydratedTranslation(seed, legacy.SourceText, actorLabel, terms, tx);
             hydrated++;
         }
 
@@ -256,18 +274,20 @@ public sealed partial class LocProjStore : IDisposable
         string sha256,
         uint? tes4Flags,
         IReadOnlyList<string> masters,
+        string? sourceFilePath,
         SqliteTransaction tx)
     {
         using SqliteCommand cmd = _conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO source_containers (branch_id, relative_path, container_kind, byte_size, sha256_hex, tes4_flags, masters_json, imported_at_utc)
-            VALUES ($bid, $path, $kind, $size, $sha, $flags, $masters, $now)
+            INSERT INTO source_containers (branch_id, relative_path, container_kind, byte_size, sha256_hex, tes4_flags, masters_json, source_file_path, imported_at_utc)
+            VALUES ($bid, $path, $kind, $size, $sha, $flags, $masters, $spath, $now)
             ON CONFLICT(branch_id, relative_path) DO UPDATE SET
                 byte_size = excluded.byte_size,
                 sha256_hex = excluded.sha256_hex,
                 tes4_flags = excluded.tes4_flags,
                 masters_json = excluded.masters_json,
+                source_file_path = COALESCE(excluded.source_file_path, source_containers.source_file_path),
                 imported_at_utc = excluded.imported_at_utc;
             SELECT container_id FROM source_containers WHERE branch_id = $bid AND relative_path = $path;
             """;
@@ -278,6 +298,7 @@ public sealed partial class LocProjStore : IDisposable
         cmd.Parameters.AddWithValue("$sha", sha256);
         cmd.Parameters.AddWithValue("$flags", tes4Flags.HasValue ? (object)(long)tes4Flags.Value : DBNull.Value);
         cmd.Parameters.AddWithValue("$masters", JsonSerializer.Serialize(masters));
+        cmd.Parameters.AddWithValue("$spath", string.IsNullOrWhiteSpace(sourceFilePath) ? DBNull.Value : Path.GetFullPath(sourceFilePath));
         cmd.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
         return Convert.ToInt64(cmd.ExecuteScalar());
     }
@@ -474,37 +495,51 @@ public sealed partial class LocProjStore : IDisposable
         cmd.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
     }
 
-    private Dictionary<string, string> LoadUntranslatedSourceMap(long branchId, SqliteTransaction tx)
-    {
-        Dictionary<string, string> map = new(StringComparer.Ordinal);
-        using SqliteCommand cmd = _conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT stable_unit_key, source_text FROM translation_units WHERE branch_id = $bid AND hitl_state = 'UNTRANSLATED';";
-        cmd.Parameters.AddWithValue("$bid", branchId);
-        using SqliteDataReader r = cmd.ExecuteReader();
-        while (r.Read())
-            map[r.GetString(0)] = r.GetString(1);
-        return map;
-    }
+    private sealed record UntranslatedUnitSeed(
+        long UnitId,
+        string RecordSig,
+        string SubrecordSig,
+        StringTableKind TableKind,
+        PexSafetyTier PexTier,
+        string SourceText,
+        int? FuzDurationMs);
 
-    private void ApplyHydratedTranslation(long branchId, string stableUnitKey, string targetText, string actorLabel, SqliteTransaction tx)
+    private Dictionary<string, UntranslatedUnitSeed> LoadUntranslatedSeedMap(long branchId, SqliteTransaction tx)
     {
+        Dictionary<string, UntranslatedUnitSeed> map = new(StringComparer.Ordinal);
         using SqliteCommand cmd = _conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            UPDATE translation_units
-            SET target_text = $tgt, hitl_state = 'HUMAN_EDITED', updated_at_utc = $now
-            WHERE branch_id = $bid AND stable_unit_key = $skey;
-            INSERT INTO revision_log (unit_id, actor_kind, actor_label, prev_state, new_state, prev_target_text, new_target_text, reason, created_at_utc)
-            SELECT unit_id, 'PLUGIN_PAIR_HARVEST', $actor, 'UNTRANSLATED', 'HUMAN_EDITED', '', $tgt, 'Legacy FormKey alignment', $now
-            FROM translation_units WHERE branch_id = $bid AND stable_unit_key = $skey;
+            SELECT stable_unit_key, unit_id, record_sig, subrecord_sig, string_table_kind, pex_safety_tier, source_text, fuz_duration_ms
+            FROM translation_units WHERE branch_id = $bid AND hitl_state = 'UNTRANSLATED';
             """;
         cmd.Parameters.AddWithValue("$bid", branchId);
-        cmd.Parameters.AddWithValue("$skey", stableUnitKey);
-        cmd.Parameters.AddWithValue("$tgt", targetText);
-        cmd.Parameters.AddWithValue("$actor", actorLabel);
-        cmd.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
-        cmd.ExecuteNonQuery();
+        using SqliteDataReader r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            map[r.GetString(0)] = new UntranslatedUnitSeed(
+                r.GetInt64(1), r.GetString(2), r.GetString(3),
+                ParseTableKind(r.GetString(4)), ParsePexTier(r.GetString(5)),
+                r.GetString(6), r.IsDBNull(7) ? null : r.GetInt32(7));
+        }
+
+        return map;
+    }
+
+    private void ApplyHydratedTranslation(
+        UntranslatedUnitSeed seed,
+        string targetText,
+        string actorLabel,
+        IReadOnlyList<GlossaryTermDto> terms,
+        SqliteTransaction tx)
+    {
+        IReadOnlyList<QaIssue> issues = _qaLinter.Validate(
+            seed.RecordSig, seed.SubrecordSig, seed.TableKind, seed.PexTier, seed.SourceText, targetText, seed.FuzDurationMs, terms);
+        QaSeverity sev = Domain.Qa.DeterministicQaLinter.GetMaxSeverity(issues);
+        HitlState nextState = sev == QaSeverity.Error ? HitlState.NeedsReview : HitlState.HumanEdited;
+
+        UpdateUnitTargetAndQa(seed.UnitId, targetText, string.Empty, nextState, sev, issues, tx);
+        AppendRevision(seed.UnitId, ActorKind.PluginPairHarvest, actorLabel, HitlState.Untranslated, nextState, string.Empty, targetText, "Legacy FormKey alignment", tx);
     }
 
     #endregion

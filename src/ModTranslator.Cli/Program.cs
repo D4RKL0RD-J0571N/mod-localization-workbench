@@ -25,6 +25,10 @@ public static class Program
             "bootstrap" => RunBootstrap(args),
             "export-package" => RunExportPackage(args),
             "mcp-serve" => RunMcpServe(args),
+            "status" => CliBatchCommands.RunStatus(ParseMultiOptions(args.Skip(1).ToArray()).Map),
+            "mcp-call" => CliBatchCommands.RunMcpCall(ParseMultiOptions(args.Skip(1).ToArray()).Map),
+            "review-ops" => CliBatchCommands.RunReviewOps(ParseMultiOptions(args.Skip(1).ToArray()).Map),
+            "import" => CliBatchCommands.RunImportContainer(ParseMultiOptions(args.Skip(1).ToArray()).Map),
             _ => PrintUnknown(args[0])
         };
     }
@@ -126,9 +130,10 @@ public static class Program
                 b.BranchSlug, $"{idx + 1:D2}_{b.BranchSlug}", b.DisplayName, $"DSD localization for {b.DisplayName}",
                 b.IsPrimary, Path.GetFileName(plugin), summary.TargetLocale,
                 store.LoadExportUnits(b.BranchSlug, allowed),
-                opts.GetValueOrDefault($"--pex-{b.BranchSlug}"));
+                CliBatchCommands.ResolveBranchPexPath(store, b.BranchSlug, opts));
         }).ToList();
 
+        string? optFolder = Directory.Exists(Path.Combine(opts["--out"], "03_Posters_ES")) ? "03_Posters_ES" : null;
         ReleaseBuildSummary result = ReleasePackageExporter.BuildDsdFomodPackage(
             opts["--out"],
             opts.GetValueOrDefault("--name", summary.Name),
@@ -138,7 +143,8 @@ public static class Program
             $"Zero-ESP-overwrite DSD package for {summary.Name}.",
             inputs.FirstOrDefault()?.PluginFileName ?? "Plugin.esp",
             inputs,
-            allowlist);
+            allowlist,
+            optFolder);
 
         Console.WriteLine($"Exported DSD/FOMOD package to {result.OutputDir}: dsdEntries={result.TotalDsdEntries}, pexPatched={result.PatchedPexFiles}");
         return 0;
@@ -148,14 +154,14 @@ public static class Program
     {
         EspExtractionBundle esp = EspUnitExtractor.Extract(EspTlvReader.ReadFile(espPath), reg);
         store.ImportContainerBundle(branchId, Path.GetFileName(espPath), ContainerKind.Esp, esp.Document.FileLength, esp.Document.Sha256Hex,
-            esp.Document.Tes4Header.Flags, esp.Document.Masters, esp.Units, esp.Entities, esp.Edges);
+            esp.Document.Tes4Header.Flags, esp.Document.Masters, esp.Units, esp.Entities, esp.Edges, espPath);
 
         if (!string.IsNullOrWhiteSpace(pexPath) && File.Exists(pexPath))
         {
             PexDocument pex = PexCallSiteAnalyzer.AnalyzeFile(pexPath, allowlist);
             IReadOnlyList<ExtractedTranslationUnit> pexUnits = PexCallSiteAnalyzer.ToTranslationUnits(pex);
             store.ImportContainerBundle(branchId, Path.Combine("scripts", Path.GetFileName(pexPath)), ContainerKind.Pex,
-                pex.RawBytes.Length, pex.Sha256Hex, null, [], pexUnits, [], []);
+                pex.RawBytes.Length, pex.Sha256Hex, null, [], pexUnits, [], [], pexPath);
         }
     }
 
@@ -171,12 +177,14 @@ public static class Program
     {
         Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
         List<string> branches = [];
-        for (int i = 0; i + 1 < args.Length; i += 2)
+        for (int i = 0; i < args.Length; i++)
         {
-            if (args[i].Equals("--branch", StringComparison.OrdinalIgnoreCase))
-                branches.Add(args[i + 1]);
-            else
-                map[args[i]] = args[i + 1];
+            string key = args[i];
+            if (!key.StartsWith("--", StringComparison.Ordinal)) continue;
+            bool hasVal = i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal);
+            string val = hasVal ? args[++i] : "true";
+            if (key.Equals("--branch", StringComparison.OrdinalIgnoreCase)) branches.Add(val);
+            map[key] = val;
         }
         return (map, branches);
     }
@@ -184,7 +192,7 @@ public static class Program
     private static int PrintUnknown(string cmd) { Console.Error.WriteLine($"Unknown command: {cmd}"); return PrintUsage(); }
     private static int PrintUsage()
     {
-        Console.WriteLine("Usage: ModTranslator.Cli <inspect|bootstrap|export-package|mcp-serve> [options]");
+        Console.WriteLine("Usage: ModTranslator.Cli <inspect|bootstrap|export-package|mcp-serve|status|mcp-call|review-ops> [options]");
         return 1;
     }
 }

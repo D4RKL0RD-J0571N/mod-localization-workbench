@@ -207,8 +207,42 @@ public sealed partial class LocProjStore
         {
             BulkTransitionAction.AcceptCleanAiCandidates => EvaluateAcceptAiCandidate(unit, terms, actorLabel, tx),
             BulkTransitionAction.ResetUntranslated => EvaluateResetUntranslated(unit, terms, actorLabel, tx),
+            BulkTransitionAction.CopySourceAndApprove => EvaluateCopySourceAndApprove(unit, req.AllowApprovedEdit, terms, actorLabel, tx),
             _ => EvaluatePureStateChange(unit, req.Action, actorLabel, tx)
         };
+    }
+
+    private UnitEvalOutcome EvaluateCopySourceAndApprove(
+        TranslationUnitRowDto unit,
+        bool allowApprovedEdit,
+        IReadOnlyList<GlossaryTermDto> terms,
+        string actorLabel,
+        SqliteTransaction? tx)
+    {
+        if (IsProtectedForMutation(unit, allowApprovedEdit))
+            return Skipped(OutcomeKind.SkippedProtected, unit, unit.TargetText, "Locked/approved guard");
+
+        string after = unit.SourceText;
+        IReadOnlyList<QaIssue> issues = _qaLinter.Validate(
+            unit.RecordSig, unit.SubrecordSig, unit.StringTableKind, unit.PexSafetyTier,
+            unit.SourceText, after, unit.FuzDurationMs, terms);
+        QaSeverity sev = DeterministicQaLinter.GetMaxSeverity(issues);
+        HitlState nextState = !string.IsNullOrWhiteSpace(after) && sev != QaSeverity.Error
+            ? HitlState.Approved
+            : HitlState.HumanEdited;
+
+        if (unit.TargetText == after && unit.HitlState == nextState)
+            return Unchanged();
+
+        if (tx is not null)
+        {
+            UpdateUnitTargetAndQa(unit.UnitId, after, unit.ReviewerComment, nextState, sev, issues, tx);
+            AppendRevision(unit.UnitId, ActorKind.Human, actorLabel, unit.HitlState, nextState, unit.TargetText, after, "Copy source as final approved", tx);
+            if (nextState == HitlState.Approved && !string.IsNullOrWhiteSpace(after))
+                UpsertTmFromApprovedUnit(unit.SourceText, after, $"{unit.RecordSig}:{unit.SubrecordSig}", string.Empty, tx);
+        }
+
+        return Modified(unit, unit.TargetText, after, unit.HitlState, nextState);
     }
 
     private UnitEvalOutcome EvaluateAcceptAiCandidate(

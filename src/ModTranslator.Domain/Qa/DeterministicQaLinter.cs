@@ -28,7 +28,7 @@ public sealed partial class DeterministicQaLinter
     /// <summary>
     /// Compiled pattern matching protected Bethesda engine placeholders and formatting tokens.
     /// </summary>
-    [GeneratedRegex(@"<(?:Alias|Global|Token)[^>]*>|<(?:mag|dur|bur|font[^>]*)>|\[pagebreak\]|%[-+#0]*\d*(?:\.\d+)?[sdfox]|\\n", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<(?:Alias|Global|Token)[^>]*>|<(?:mag|dur|bur|font[^>]*)>|\[pagebreak\]|\{\d+(?::[^}\r\n]+)?\}|%[-+#0]*\d*(?:\.\d+)?[sdfox]|\\n", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     public static partial Regex EngineTokenRegex();
 
     #endregion
