@@ -63,6 +63,12 @@ flowchart TB
 
 ## Quickstart
 
+### Download (portable, no install)
+
+Grab `ModLocalizationWorkbench-v<version>-win-x64-portable.zip` from the [Releases](../../releases) page, unzip anywhere, and run `ModTranslator.Host.Desktop.exe`. The .NET runtime is bundled; Windows 10/11 x64 with the WebView2 Runtime is all you need. See [Packaging & Releasing](docs/releasing.md).
+
+### Build from source
+
 ### Prerequisites
 - **.NET 9 SDK** (`9.0+`, including Windows Desktop Runtime for `ModTranslator.Host.Desktop`)
 - **Node.js 20+** and **npm** (for building `src/ui-workbench`)
@@ -98,6 +104,7 @@ dotnet run --project src/ModTranslator.Host.Desktop -c Release -- workspace/proj
 
 * **[Architecture & HITL Workflow](docs/architecture.md)** — Solution topology, UI design tokens, 6-state HITL machine, 4-way upstream diffing, AI Gateway safety, and QA rules.
 * **[Binary Formats & JSON-RPC Contracts](docs/binary-formats-and-contracts.md)** — Clean-room TLV plugin, `FormKey`, `VMAD`, `.STRINGS`, `.BSA`/LZ4, `.FUZ`, and `.PEX` specs plus Host ↔ UI RPC contracts.
+* **[Packaging & Releasing](docs/releasing.md)** — Portable self-contained build, portable-mode behavior, versioning, and the tag-driven GitHub release workflow.
 * **[Planned: In-App Image & Texture Localization Studio](docs/planned-texture-translation.md)** — Roadmap architecture for zero-Photoshop `.dds` decoding/encoding, hybrid AI style-preserving image edits, non-destructive vector typography layers, and direct FOMOD texture export.
 * **[`.locproj` SQLite Database Schema](docs/database-schema.md)** — Complete DDL, FTS5/trigram indexing, storage-enforced `HITL_GUARD`/`AUDIT_IMMUTABLE` triggers, and hot-path queries.
 * **[User, CLI, & AI Provider Guide](docs/user-and-cli-guide.md)** — Desktop editor workflows, CodeMirror 6 tag chips, subtitle pacing, CLI commands, and local/cloud AI setup.

@@ -35,8 +35,7 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ModLocalizationWorkbench", "WebView2");
-        CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userData);
+        CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, AppPaths.WebViewUserData);
         await WorkbenchWebView.EnsureCoreWebView2Async(env);
 
         string wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");

@@ -21,6 +21,7 @@ public static class Program
 
         return args[0].ToLowerInvariant() switch
         {
+            "version" or "--version" => PrintVersion(),
             "inspect" => RunInspect(args),
             "bootstrap" => RunBootstrap(args),
             "export-package" => RunExportPackage(args),
@@ -31,6 +32,16 @@ public static class Program
             "import" => CliBatchCommands.RunImportContainer(ParseMultiOptions(args.Skip(1).ToArray()).Map),
             _ => PrintUnknown(args[0])
         };
+    }
+
+    private static int PrintVersion()
+    {
+        string version = typeof(Program).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion ?? "unknown";
+        Console.WriteLine($"ModTranslator.Cli {version.Split('+')[0]}");
+        return 0;
     }
 
     private static int RunMcpServe(string[] args)

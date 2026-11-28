@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: src/ui-workbench/package-lock.json
+
+      - name: Verify tag matches Directory.Build.props version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          [xml]$props = Get-Content Directory.Build.props
+          $expected = "v$($props.Project.PropertyGroup.Version.Trim())"
+          if ($env:GITHUB_REF_NAME -ne $expected) {
+            throw "Tag $env:GITHUB_REF_NAME does not match Directory.Build.props version ($expected)"
+          }
+
+      - name: Build, test, and package
+        shell: pwsh
+        run: ./scripts/package-release.ps1
+
+      - name: Smoke-check staged CLI
+        shell: pwsh
+        run: |
+          $cli = Get-ChildItem dist -Recurse -Filter ModTranslator.Cli.exe | Select-Object -First 1
+          & $cli.FullName version
+          if ($LASTEXITCODE -ne 0) { throw 'CLI version check failed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-win-x64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.zip
+            dist/*.zip.sha256
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

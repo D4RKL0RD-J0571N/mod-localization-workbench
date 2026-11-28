@@ -83,25 +83,27 @@ public partial class App : Application
 
     internal static string? DiscoverDefaultLocProj()
     {
+        if (AppPaths.IsPortable)
+            return FindLatestLocProj(AppPaths.PortableWorkspaceDir);
+
         foreach (string? root in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
         {
             if (string.IsNullOrEmpty(root)) continue;
             DirectoryInfo? dir = new(root);
             while (dir is not null)
             {
-                string wsDir = Path.Combine(dir.FullName, "workspace");
-                if (Directory.Exists(wsDir))
-                {
-                    string? latest = Directory.EnumerateFiles(wsDir, "*.locproj")
-                        .OrderByDescending(File.GetLastWriteTimeUtc)
-                        .FirstOrDefault();
-                    if (!string.IsNullOrEmpty(latest))
-                        return latest;
-                }
+                string? latest = FindLatestLocProj(Path.Combine(dir.FullName, "workspace"));
+                if (!string.IsNullOrEmpty(latest))
+                    return latest;
                 dir = dir.Parent;
             }
         }
 
         return null;
     }
+
+    private static string? FindLatestLocProj(string workspaceDir) =>
+        Directory.Exists(workspaceDir)
+            ? Directory.EnumerateFiles(workspaceDir, "*.locproj").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+            : null;
 }
