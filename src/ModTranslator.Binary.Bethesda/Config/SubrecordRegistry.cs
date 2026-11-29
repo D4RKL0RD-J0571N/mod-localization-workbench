@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ModTranslator.Domain.Dictionaries;
 using ModTranslator.Domain.Models;
+using ModTranslator.Domain.Plugins;
 
 namespace ModTranslator.Binary.Bethesda.Config;
 
@@ -41,7 +43,10 @@ public sealed class SubrecordRegistry
         PluginDefaultsDto PluginDefaults,
         IReadOnlyList<TextSubrecordRule> TextSubrecords,
         IReadOnlyList<ConditionalExtractorRule> ConditionalExtractors,
-        IReadOnlyList<ContextPointerRule> ContextPointers);
+        IReadOnlyList<ContextPointerRule> ContextPointers,
+        string? DisplayName = null,
+        IReadOnlyList<string>? BaseMasterNames = null,
+        IReadOnlyDictionary<string, string>? SemanticDomainMap = null);
 
     #endregion
 
@@ -50,8 +55,12 @@ public sealed class SubrecordRegistry
     private readonly Dictionary<(string Rec, string Sub), TextSubrecordRule> _exactRules = new();
     private readonly Dictionary<string, TextSubrecordRule> _wildcardRules = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Rec, string Sub), ContextPointerRule> _pointerRules = new();
+    private readonly Dictionary<string, SemanticDomain> _domainOverrides = new(StringComparer.OrdinalIgnoreCase);
 
     public string GameId { get; }
+    public string DisplayName { get; }
+    public IReadOnlyList<string> BaseMasterNames { get; }
+    public IReadOnlyDictionary<string, SemanticDomain> SemanticDomainMap => _domainOverrides;
     public PluginDefaultsDto Defaults { get; }
     public IReadOnlyList<ConditionalExtractorRule> ConditionalExtractors { get; }
     public Encoding PrimaryEncoding { get; }
@@ -61,10 +70,18 @@ public sealed class SubrecordRegistry
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         GameId = dto.GameId;
+        DisplayName = string.IsNullOrWhiteSpace(dto.DisplayName) ? dto.GameId : dto.DisplayName;
+        BaseMasterNames = dto.BaseMasterNames ?? ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"];
         Defaults = dto.PluginDefaults;
         ConditionalExtractors = dto.ConditionalExtractors;
         PrimaryEncoding = Encoding.GetEncoding(dto.PluginDefaults.PrimaryEncoding, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
         FallbackEncoding = Encoding.GetEncoding(dto.PluginDefaults.FallbackEncoding);
+
+        if (dto.SemanticDomainMap is not null)
+        {
+            foreach ((string key, string val) in dto.SemanticDomainMap)
+                _domainOverrides[key] = SemanticDomainMapper.ParseDbValue(val);
+        }
 
         foreach (TextSubrecordRule rule in dto.TextSubrecords)
         {
@@ -77,6 +94,17 @@ public sealed class SubrecordRegistry
         foreach (ContextPointerRule ptr in dto.ContextPointers)
             _pointerRules[(ptr.RecordSig, ptr.SubrecordSig)] = ptr;
     }
+
+    /// <summary>Builds a game-agnostic <see cref="GameProfileDescriptor"/> from this registry.</summary>
+    public GameProfileDescriptor ToGameProfileDescriptor() => new(
+        GameId,
+        DisplayName,
+        [".esp", ".esm", ".esl"],
+        [".bsa"],
+        BaseMasterNames,
+        Defaults.PrimaryEncoding,
+        Defaults.FallbackEncoding,
+        _domainOverrides);
 
     #endregion
 

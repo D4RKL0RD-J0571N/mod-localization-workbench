@@ -4,6 +4,7 @@ import { FilePlus2, RotateCcw, SearchX } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useGridColumns } from '../hooks/useGridColumns';
 import { useSpreadsheetGridInteraction } from '../hooks/useSpreadsheetGridInteraction';
+import { useI18n } from '../i18n/I18nContext';
 import type { SearchMode, SearchScope, TranslationUnitRowDto } from '../types/workbench';
 import { GridColumnHeaders, GridCommandToolbar, GridQuickFilterRow } from './GridHeaderAndFilters';
 import { UnitGridRow } from './UnitGridRow';
@@ -13,6 +14,8 @@ interface VirtualizedUnitGridProps {
   totalMatched: number;
   activeFilterCount: number;
   sourceLocaleCode: string;
+  rowHeightPx: number;
+  defaultShowQuickFilters: boolean;
   selectedUnitId?: number;
   selectedIds: Set<number>;
   inlineEditTrigger?: { unitId: number; nonce: number } | null;
@@ -55,18 +58,27 @@ interface VirtualizedUnitGridProps {
   onPageSizeChange: (size: number) => void;
 }
 
-/** Virtualized spreadsheet grid with safe horizontal scrolling, resizable columns, inline editing, and actionable empty states. */
+/** Virtualized spreadsheet grid with dynamic row density, resizable columns, inline editing, and localized empty states. */
 export function VirtualizedUnitGrid(props: VirtualizedUnitGridProps) {
+  const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
   const { gridTemplateColumns, minTableWidth, startResize, resetColumns } = useGridColumns();
-  const [showQuickFilters, setShowQuickFilters] = useState(false);
+  const [showQuickFilters, setShowQuickFilters] = useState(props.defaultShowQuickFilters);
+
+  useEffect(() => {
+    setShowQuickFilters(props.defaultShowQuickFilters);
+  }, [props.defaultShowQuickFilters]);
 
   const virtualizer = useVirtualizer({
     count: props.rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 32,
+    estimateSize: () => props.rowHeightPx || 32,
     overscan: 12
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [props.rowHeightPx, virtualizer]);
 
   const interaction = useSpreadsheetGridInteraction({
     rows: props.rows, selectedUnitId: props.selectedUnitId, selectedIds: props.selectedIds,
@@ -125,16 +137,16 @@ export function VirtualizedUnitGrid(props: VirtualizedUnitGridProps) {
               {props.activeFilterCount > 0 ? (
                 <>
                   <SearchX size={24} color="var(--text-muted)" />
-                  <strong>No strings match your active search or filters</strong>
-                  <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Try broadening your search scope or clearing active filters.</span>
-                  <button type="button" className="btn btn-primary" onClick={props.onResetFilters}><RotateCcw size={13} /> Reset Filters ({props.activeFilterCount})</button>
+                  <strong>{t('grid.emptySearchTitle')}</strong>
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{t('grid.emptySearchHint')}</span>
+                  <button type="button" className="btn btn-primary" onClick={props.onResetFilters}><RotateCcw size={13} /> {t('filter.reset', { count: props.activeFilterCount })}</button>
                 </>
               ) : (
                 <>
                   <FilePlus2 size={24} color="var(--text-muted)" />
-                  <strong>No source files imported into this branch yet</strong>
-                  <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Import a Bethesda plugin (.esp, .esm, .esl), compiled Papyrus script (.pex), or SkyUI .txt file.</span>
-                  <button type="button" className="btn btn-primary" onClick={props.onQuickImportFile}><FilePlus2 size={13} /> Import Plugin / Script</button>
+                  <strong>{t('grid.emptyBranchTitle')}</strong>
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{t('grid.emptyBranchHint')}</span>
+                  <button type="button" className="btn btn-primary" onClick={props.onQuickImportFile}><FilePlus2 size={13} /> {t('grid.importCta')}</button>
                 </>
               )}
             </div>

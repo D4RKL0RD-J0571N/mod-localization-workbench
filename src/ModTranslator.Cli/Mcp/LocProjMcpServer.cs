@@ -2,9 +2,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ModTranslator.AiGateway;
+using ModTranslator.Domain.Dictionaries;
 using ModTranslator.Domain.Models;
 using ModTranslator.Domain.Qa;
 using ModTranslator.Persistence.Sqlite;
+using ModTranslator.Persistence.Sqlite.Dictionaries;
 
 namespace ModTranslator.Cli.Mcp;
 
@@ -26,12 +28,45 @@ public sealed partial class LocProjMcpServer
     private readonly TextReader _input;
     private readonly TextWriter _output;
     private readonly DeterministicQaLinter _qa = new();
+    private readonly IReadOnlyList<ActiveDictionaryRef> _activeDictionaries;
+    private readonly StackedDictionaryMatcher? _dictMatcher;
 
-    public LocProjMcpServer(LocProjStore store, TextReader? input = null, TextWriter? output = null)
+    public LocProjMcpServer(
+        LocProjStore store,
+        TextReader? input = null,
+        TextWriter? output = null,
+        IReadOnlyList<ActiveDictionaryRef>? activeDictionaries = null)
     {
         _store = store;
         _input = input ?? new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         _output = output ?? new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+        _activeDictionaries = activeDictionaries ?? DiscoverLocalDictionaries();
+        if (_activeDictionaries.Count > 0)
+            _dictMatcher = new StackedDictionaryMatcher(StackedDictionarySnapshot.Build(_activeDictionaries));
+    }
+
+    private static IReadOnlyList<ActiveDictionaryRef> DiscoverLocalDictionaries()
+    {
+        string[] candidateDirs =
+        [
+            Path.Combine(AppContext.BaseDirectory, "dictionaries"),
+            Path.Combine(Environment.CurrentDirectory, "dictionaries")
+        ];
+
+        List<ActiveDictionaryRef> list = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        int priority = 1;
+        foreach (string dir in candidateDirs.Where(Directory.Exists))
+        {
+            foreach (string file in Directory.EnumerateFiles(dir, "*.locdict", SearchOption.TopDirectoryOnly).OrderBy(Path.GetFileName))
+            {
+                string full = Path.GetFullPath(file);
+                if (!seen.Add(full)) continue;
+                list.Add(new ActiveDictionaryRef(Path.GetFileNameWithoutExtension(full), full, true, priority++));
+            }
+        }
+
+        return list;
     }
 
     #region Main Loop & Protocol Router
@@ -133,6 +168,8 @@ public sealed partial class LocProjMcpServer
         "list_asset_tasks" => _store.LoadAssetTasks(GetStr(args, "branchSlug")),
         "update_asset_task" => RunUpdateAssetTaskTool(args),
         "run_branch_qa" => RunBranchQaTool(args),
+        "dictionary_list_active" => RunDictionaryListTool(),
+        "dictionary_lookup_terms" => RunDictionaryLookupTool(args),
         _ => throw new InvalidOperationException($"Unknown MCP tool: {name}")
     };
 

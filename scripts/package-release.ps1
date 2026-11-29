@@ -77,6 +77,20 @@ function Add-PortableExtras {
     Set-Content -Path (Join-Path $Stage 'workspace/README.txt') -Encoding UTF8 -Value @(
         'Put or create your .locproj project files here. The newest one opens automatically on launch.')
 
+    New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'locales') | Out-Null
+    Set-Content -Path (Join-Path $Stage 'locales/README.txt') -Encoding UTF8 -Value @(
+        'Drop community UI translation bundles (e.g. fr.json, de.json, pt-BR.json, ja.json) here.',
+        'Generate en.template.json from Settings -> Translate the App inside Mod Localization Workbench.')
+
+    New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'dictionaries') | Out-Null
+    Set-Content -Path (Join-Path $Stage 'dictionaries/README.txt') -Encoding UTF8 -Value @(
+        'Drop community or base-game .locdict SQLite dictionaries here.',
+        'You can also build one directly from your Skyrim Data/ folder inside the Dictionary Manager panel.')
+
+    New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'rules') | Out-Null
+    Set-Content -Path (Join-Path $Stage 'rules/README.txt') -Encoding UTF8 -Value @(
+        'Store shareable Replacement Matrix and style rule presets (*.json) here.')
+
     Copy-Item 'README.md' (Join-Path $Stage 'README.md')
     Copy-Item 'docs' (Join-Path $Stage 'docs') -Recurse
 

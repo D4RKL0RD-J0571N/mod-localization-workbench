@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   CheckCircle2,
   Database,
   FileCode2,
@@ -7,20 +8,24 @@ import {
   GitCompareArrows,
   HelpCircle,
   Image as ImageIcon,
+  LayoutGrid,
   Package,
   PanelLeft,
   PanelRight,
+  Sliders,
   Sparkles,
   SunMoon
 } from 'lucide-react';
 import type { ProjectSummaryDto } from '../types/workbench';
 import { formatLocaleCode } from '../constants/languages';
+import { useI18n } from '../i18n/I18nContext';
+
+export type WorkbenchViewMode = 'strings' | 'assets' | 'guide';
 
 interface TopCommandStripProps {
   project?: ProjectSummaryDto;
   activeBranchSlug: string;
-  viewMode: 'strings' | 'assets';
-  theme: 'dark' | 'paper';
+  viewMode: WorkbenchViewMode;
   isLoading: boolean;
   showLeftRail: boolean;
   showRightInspector: boolean;
@@ -33,15 +38,18 @@ interface TopCommandStripProps {
   onOpenDataOpsModal: () => void;
   onOpenAiModal: () => void;
   onOpenExportModal: () => void;
-  onToggleView: (mode: 'strings' | 'assets') => void;
+  onToggleView: (mode: WorkbenchViewMode) => void;
   onToggleLeftRail: () => void;
   onToggleRightInspector: () => void;
+  onResetDockLayout: () => void;
+  onOpenSettings: () => void;
   onOpenShortcuts: () => void;
   onToggleTheme: () => void;
 }
 
-/** Primary single-row command bar with clear Open Plugin / Import actions, progress meter, and guarded controls. */
+/** Primary single-row command bar with localized Open Plugin / Import actions, Guide & Tips, Settings, and progress meter. */
 export function TopCommandStrip(props: TopCommandStripProps) {
+  const { t } = useI18n();
   const hasProject = Boolean(props.project);
   const branches = props.project?.branches ?? [];
   const active = branches.find((b) => b.branchSlug === props.activeBranchSlug);
@@ -49,27 +57,27 @@ export function TopCommandStrip(props: TopCommandStripProps) {
 
   return (
     <header className="top-strip">
-      <div className="top-group" style={{ minWidth: 0, flex: 1 }}>
-        <button type="button" className={`btn ${!hasProject ? 'btn-primary' : ''}`} onClick={props.onOpenPlugin} title="Start translating a Bethesda plugin (.esp / .esm / .esl)">
-          <FileCode2 size={14} /> Open Plugin
+      <div className="top-group top-group-left">
+        <button type="button" className={`btn ${!hasProject ? 'btn-primary' : ''}`} onClick={props.onOpenPlugin} title={t('top.openPluginTitle')}>
+          <FileCode2 size={14} /> {t('top.openPlugin')}
         </button>
-        <button type="button" className="btn" onClick={props.onPickProject} title="Open an existing .locproj workspace or plugin">
-          <FolderOpen size={14} /> Open
+        <button type="button" className="btn" onClick={props.onPickProject} title={t('top.openTitle')}>
+          <FolderOpen size={14} /> {t('top.open')}
         </button>
         {hasProject && (
-          <button type="button" className="btn" onClick={props.onQuickImportFile} title="Import another .esp, .esm, .esl, .pex, or SkyUI .txt into this branch">
-            <FilePlus2 size={14} /> Import
+          <button type="button" className="btn" onClick={props.onQuickImportFile} title={t('top.importTitle')}>
+            <FilePlus2 size={14} /> {t('top.import')}
           </button>
         )}
 
         {props.project ? (
           <>
             <strong className="top-project-name truncate" title={props.project.name}>{props.project.name}</strong>
-            <span className="pill pill-humanedited mono" title="Source → Target language pair">
+            <span className="pill pill-humanedited mono" title="Source → Target">
               {formatLocaleCode(props.project.sourceLocale)}→{formatLocaleCode(props.project.targetLocale)}
             </span>
             {branches.length > 0 && (
-              <select className="select" style={{ maxWidth: 165 }} value={props.activeBranchSlug} onChange={(e) => props.onBranchChange(e.target.value)} aria-label="Active branch">
+              <select className="select" style={{ maxWidth: 140 }} value={props.activeBranchSlug} onChange={(e) => props.onBranchChange(e.target.value)} aria-label="Active branch">
                 {branches.map((b) => (
                   <option key={b.branchSlug} value={b.branchSlug}>
                     {b.displayName} ({b.translatedUnits}/{b.totalUnits})
@@ -78,53 +86,72 @@ export function TopCommandStrip(props: TopCommandStripProps) {
               </select>
             )}
             {active && (
-              <div className="top-progress" title={`${active.translatedUnits} translated · ${active.approvedUnits} approved of ${active.totalUnits}`}>
+              <div className="top-progress" title={`${active.translatedUnits} / ${active.totalUnits} (${active.approvedUnits} ✓)`}>
                 <div className="progress-track"><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
                 <span className="mono">{pct}%</span>
               </div>
             )}
           </>
         ) : (
-          <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>No workspace open</span>
+          <span style={{ color: 'var(--text-muted)', fontSize: 12 }} className="truncate">{t('top.noWorkspace')}</span>
         )}
-        {props.isLoading && <span className="pill pill-mtsuggested">Loading…</span>}
+        {props.isLoading && <span className="pill pill-mtsuggested">{t('top.loading')}</span>}
       </div>
 
       <div className="top-group">
         {hasProject && props.viewMode === 'strings' && (
           <>
-            <button type="button" className={`btn btn-icon ${props.showLeftRail ? 'btn-active-subtle' : ''}`} onClick={props.onToggleLeftRail} title="Toggle Filters rail">
+            <button type="button" className={`btn btn-icon ${props.showLeftRail ? 'btn-active-subtle' : ''}`} onClick={props.onToggleLeftRail} title={t('top.toggleFilters')}>
               <PanelLeft size={14} />
             </button>
-            <button type="button" className={`btn btn-icon ${props.showRightInspector ? 'btn-active-subtle' : ''}`} onClick={props.onToggleRightInspector} title="Toggle Context Inspector">
+            <button type="button" className={`btn btn-icon ${props.showRightInspector ? 'btn-active-subtle' : ''}`} onClick={props.onToggleRightInspector} title={t('top.toggleInspector')}>
               <PanelRight size={14} />
+            </button>
+            <button type="button" className="btn btn-icon" onClick={props.onResetDockLayout} title={t('dock.resetLayout')} aria-label={t('dock.resetLayout')}>
+              <LayoutGrid size={14} />
             </button>
           </>
         )}
-        <button type="button" className={`btn ${props.viewMode === 'assets' ? 'btn-primary' : ''}`} disabled={!hasProject} onClick={() => props.onToggleView(props.viewMode === 'strings' ? 'assets' : 'strings')}>
-          <ImageIcon size={14} /> {props.viewMode === 'strings' ? 'Assets' : 'Strings'}
+        <button
+          type="button"
+          className={`btn ${hasProject ? 'btn-icon' : ''} ${props.viewMode === 'guide' ? 'btn-primary' : ''}`}
+          onClick={() => props.onToggleView(props.viewMode === 'guide' ? 'strings' : 'guide')}
+          title={t('top.guide')}
+          aria-label={t('top.guide')}
+        >
+          <BookOpen size={14} /> {!hasProject && t('top.guide')}
         </button>
-        {branches.length > 1 && (
-          <button type="button" className="btn" disabled={!hasProject} onClick={props.onSyncBranches} title="Propagate identical translations across branches">
-            <GitCompareArrows size={14} /> Sync
-          </button>
+        {hasProject && (
+          <>
+            <button type="button" className={`btn ${props.viewMode === 'assets' ? 'btn-primary' : ''}`} onClick={() => props.onToggleView(props.viewMode === 'assets' ? 'strings' : 'assets')}>
+              <ImageIcon size={14} /> {props.viewMode === 'assets' ? t('top.strings') : t('top.assets')}
+            </button>
+            {branches.length > 1 && (
+              <button type="button" className="btn" onClick={props.onSyncBranches} title={t('top.sync')}>
+                <GitCompareArrows size={14} /> {t('top.sync')}
+              </button>
+            )}
+            <button type="button" className="btn" onClick={props.onOpenDataOpsModal} title={t('top.dataOps')}>
+              <Database size={14} /> {t('top.dataOps')}
+            </button>
+            <button type="button" className="btn" onClick={props.onRunQa} title={t('top.qa')}>
+              <CheckCircle2 size={14} /> {t('top.qa')}
+            </button>
+            <button type="button" className="btn" onClick={props.onOpenAiModal} title={t('top.ai')}>
+              <Sparkles size={14} /> {t('top.ai')}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={props.onOpenExportModal} title={t('top.export')}>
+              <Package size={14} /> {t('top.export')}
+            </button>
+          </>
         )}
-        <button type="button" className="btn" disabled={!hasProject} onClick={props.onOpenDataOpsModal} title="Find & Replace, Clean, Bulk Actions, Containers & Glossary">
-          <Database size={14} /> Data Ops
+        <button type="button" className="btn btn-icon" onClick={props.onOpenSettings} title={t('top.settings')} aria-label={t('top.settings')}>
+          <Sliders size={14} />
         </button>
-        <button type="button" className="btn" disabled={!hasProject} onClick={props.onRunQa} title="Run deterministic tag/encoding QA across branch">
-          <CheckCircle2 size={14} /> QA
-        </button>
-        <button type="button" className="btn" disabled={!hasProject} onClick={props.onOpenAiModal} title="Connect local/cloud AI, CLI, or MCP server">
-          <Sparkles size={14} /> AI
-        </button>
-        <button type="button" className={`btn ${hasProject ? 'btn-primary' : ''}`} disabled={!hasProject} onClick={props.onOpenExportModal} title="Build DSD/FOMOD, CSV/TSV, TMX, or patched .esp">
-          <Package size={14} /> Export
-        </button>
-        <button type="button" className="btn btn-icon" onClick={props.onOpenShortcuts} title="Keyboard shortcuts (?)">
+        <button type="button" className="btn btn-icon" onClick={props.onOpenShortcuts} title={t('top.shortcuts')} aria-label={t('top.shortcuts')}>
           <HelpCircle size={14} />
         </button>
-        <button type="button" className="btn btn-icon" onClick={props.onToggleTheme} title="Toggle Dark / Paper Theme">
+        <button type="button" className="btn btn-icon" onClick={props.onToggleTheme} title={t('top.toggleTheme')} aria-label={t('top.toggleTheme')}>
           <SunMoon size={14} />
         </button>
       </div>

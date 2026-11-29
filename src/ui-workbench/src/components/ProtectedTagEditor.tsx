@@ -3,13 +3,17 @@ import { EditorState } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, MatchDecorator, ViewPlugin, ViewUpdate, WidgetType, keymap } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { Check, CheckSquare, Copy, Eraser, Flag, Lock, Save, Sparkles, Unlock } from 'lucide-react';
-import type { HitlState, TranslationUnitRowDto } from '../types/workbench';
+import { useI18n } from '../i18n/I18nContext';
+import type { CascadeMatchResult, HitlState, TranslationUnitRowDto } from '../types/workbench';
 import { CopyableValue } from './CopyableValue';
+import { SubSegmentHintBar } from './dictionaries/SubSegmentHintBar';
 
 interface ProtectedTagEditorProps {
   unit?: TranslationUnitRowDto;
   sourceLocaleCode: string;
   targetLocaleCode: string;
+  defaultAutoPropagate?: boolean;
+  dictionaryMatch?: CascadeMatchResult | null;
   onSave: (unitId: number, targetText: string, comment: string, approve: boolean, advanceNext?: boolean, propagateSameSource?: boolean) => Promise<void>;
   onSetState: (unitId: number, hitlState: HitlState) => Promise<void>;
 }
@@ -49,12 +53,17 @@ function setEditorContent(view: EditorView | null, nextText: string): void {
 }
 
 /** Dual-pane source/target editor protecting Bethesda engine tokens via atomic CodeMirror widgets. */
-export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, onSave, onSetState }: ProtectedTagEditorProps) {
+export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, defaultAutoPropagate, dictionaryMatch, onSave, onSetState }: ProtectedTagEditorProps) {
+  const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [draft, setDraft] = useState('');
   const [comment, setComment] = useState('');
-  const [autoPropagate, setAutoPropagate] = useState(false);
+  const [autoPropagate, setAutoPropagate] = useState(Boolean(defaultAutoPropagate));
+
+  useEffect(() => {
+    setAutoPropagate(Boolean(defaultAutoPropagate));
+  }, [defaultAutoPropagate]);
 
   const sourceTokens = useMemo(() => (unit ? Array.from(new Set(unit.sourceText.match(TOKEN_PATTERN) ?? [])) : []), [unit]);
 
@@ -84,7 +93,7 @@ export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, o
   if (!unit) {
     return (
       <div className="editor-dock" style={{ alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
-        Select a translation unit above to inspect source context and edit target text.
+        {t('editor.empty')}
       </div>
     );
   }
@@ -121,29 +130,36 @@ export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, o
             <button key={tok} type="button" className="btn btn-sm" onClick={() => insertToken(tok)}>+ {tok}</button>
           ))}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-          <label style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 3 }} title="Auto-fill identical untranslated source strings when saving">
-            <input type="checkbox" checked={autoPropagate} onChange={(e) => setAutoPropagate(e.target.checked)} /> Auto-Fill Same
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <label style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+            <input type="checkbox" checked={autoPropagate} onChange={(e) => setAutoPropagate(e.target.checked)} /> {t('editor.autoFill')}
           </label>
-          <input className="input" style={{ width: 140, height: 24 }} placeholder="Reviewer comment..." value={comment} onChange={(e) => setComment(e.target.value)} />
-          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => replaceDraft(unit.sourceText)} title="Copy source into target draft"><Copy size={12} /> Copy</button>
-          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, unit.sourceText, comment, true, true, autoPropagate)} title="Keep original source as final APPROVED translation & advance (Alt+C)"><CheckSquare size={12} /> Keep Original ✓</button>
-          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={cleanCurrent} title="Trim & collapse spaces"><Sparkles size={12} /> Clean</button>
-          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => replaceDraft('')} title="Clear target text"><Eraser size={12} /> Clear</button>
-          <button type="button" className="btn btn-sm" disabled={isPexLocked || isLocked} onClick={() => void onSetState(unit.unitId, 'needsReview')}><Flag size={12} /> Review</button>
-          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, draft, comment, false, false, autoPropagate)} title="Ctrl+S"><Save size={12} /> Save</button>
-          <button type="button" className="btn btn-sm btn-primary" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, draft, comment, true, true, autoPropagate)} title="Ctrl+Enter"><Check size={12} /> Approve &amp; Next</button>
+          <input className="input" style={{ width: 115, height: 24 }} placeholder={t('editor.commentPlaceholder')} value={comment} onChange={(e) => setComment(e.target.value)} />
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => replaceDraft(unit.sourceText)}><Copy size={12} /> {t('editor.copy')}</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, unit.sourceText, comment, true, true, autoPropagate)} title="Alt+C"><CheckSquare size={12} /> {t('editor.keepOriginal')}</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={cleanCurrent}><Sparkles size={12} /> {t('editor.clean')}</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => replaceDraft('')}><Eraser size={12} /> {t('editor.clear')}</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked || isLocked} onClick={() => void onSetState(unit.unitId, 'needsReview')}><Flag size={12} /> {t('editor.review')}</button>
+          <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, draft, comment, false, false, autoPropagate)} title="Ctrl+S"><Save size={12} /> {t('editor.save')}</button>
+          <button type="button" className="btn btn-sm btn-primary" disabled={isPexLocked} onClick={() => void onSave(unit.unitId, draft, comment, true, true, autoPropagate)} title="Ctrl+Enter"><Check size={12} /> {t('editor.approveNext')}</button>
           <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSetState(unit.unitId, isLocked ? (unit.qaSeverity !== 'error' && draft.trim() ? 'approved' : 'humanEdited') : 'locked')}>
-            {isLocked ? <Unlock size={12} /> : <Lock size={12} />} {isLocked ? 'Unlock' : 'Lock'}
+            {isLocked ? <Unlock size={12} /> : <Lock size={12} />} {isLocked ? t('editor.unlock') : t('editor.lock')}
           </button>
         </div>
       </div>
 
+      <SubSegmentHintBar
+        match={dictionaryMatch}
+        disabled={isPexLocked}
+        onInsertTerm={(term) => insertToken(term)}
+        onApplyProposed={(text) => replaceDraft(text)}
+      />
+
       <div className="editor-columns">
         <div className="editor-col">
           <div className="section-label" style={{ marginBottom: 0 }}>
-            <span>Source ({unit.previousSourceText ? 'Updated Upstream' : sourceLocaleCode})</span>
-            <CopyableValue value={unit.sourceText} label="Copy Source" mono={false} />
+            <span>{unit.previousSourceText ? t('editor.sourceUpdated') : t('editor.sourceLabel', { code: sourceLocaleCode })}</span>
+            <CopyableValue value={unit.sourceText} label={t('editor.copy')} mono={false} />
           </div>
           <div className="source-box">
             {unit.previousSourceText && (
@@ -156,8 +172,8 @@ export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, o
         </div>
         <div className="editor-col">
           <div className="section-label" style={{ marginBottom: 0 }}>
-            <span>Target ({targetLocaleCode} · {draft.length} chars) · {unit.hitlState.toUpperCase()}</span>
-            {isDirty && <span className="pill pill-needsreview">UNSAVED</span>}
+            <span>{t('editor.targetLabel', { code: targetLocaleCode, chars: draft.length, state: unit.hitlState.toUpperCase() })}</span>
+            {isDirty && <span className="pill pill-needsreview">{t('editor.unsaved')}</span>}
           </div>
           <div ref={hostRef} className="cm-host" />
         </div>

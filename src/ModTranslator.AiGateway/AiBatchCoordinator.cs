@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using ModTranslator.Domain.Dictionaries;
 using ModTranslator.Domain.Models;
 using ModTranslator.Domain.Qa;
 
@@ -49,8 +50,8 @@ public sealed class AiBatchCoordinator
     }
 
     /// <summary>
-    /// Groups units by Quest/Topic context, slices active glossary terms, executes batches via <c>Task.WhenEach</c>,
-    /// and validates every candidate with <see cref="DeterministicQaLinter"/>.
+    /// Groups units by Quest/Topic context, slices active glossary terms and optional N5→N6 canonical dictionary terms,
+    /// executes batches via <c>Task.WhenEach</c>, and validates every candidate with <see cref="DeterministicQaLinter"/>.
     /// </summary>
     public async Task<IReadOnlyList<(AiStructuredTranslationItem Item, bool QaPassed, string QaJson, int InTok, int OutTok)>> RunBatchesAsync(
         string jobId,
@@ -58,13 +59,14 @@ public sealed class AiBatchCoordinator
         IReadOnlyList<TranslationUnitRowDto> units,
         IReadOnlyList<GlossaryTermDto> allGlossary,
         Action<AiBatchProgress>? onProgress,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<IReadOnlyList<TranslationUnitRowDto>, IReadOnlyList<SubSegmentTermHint>>? canonicalTermProvider = null)
     {
         List<List<TranslationUnitRowDto>> batches = BuildContextBatches(units, request.BatchSize);
         using SemaphoreSlim gate = new(Math.Max(1, request.MaxConcurrency));
 
         List<Task<(AiProviderCallResult Result, List<TranslationUnitRowDto> Batch)>> tasks = batches
-            .Select(batch => ExecuteSingleBatchAsync(request, batch, allGlossary, gate, ct))
+            .Select(batch => ExecuteSingleBatchAsync(request, batch, allGlossary, canonicalTermProvider, gate, ct))
             .ToList();
 
         List<(AiStructuredTranslationItem, bool, string, int, int)> collected = [];
@@ -106,6 +108,7 @@ public sealed class AiBatchCoordinator
         AiBatchRequest config,
         List<TranslationUnitRowDto> batch,
         IReadOnlyList<GlossaryTermDto> allGlossary,
+        Func<IReadOnlyList<TranslationUnitRowDto>, IReadOnlyList<SubSegmentTermHint>>? canonicalTermProvider,
         SemaphoreSlim gate,
         CancellationToken ct)
     {
@@ -114,7 +117,8 @@ public sealed class AiBatchCoordinator
         {
             string corpus = string.Join('\n', batch.Select(u => u.SourceText));
             IReadOnlyList<GlossaryTermDto> slicedTerms = DeterministicQaLinter.SliceMatchingTerms(corpus, allGlossary);
-            string sysPrompt = BuildSystemPrompt(config.SourceLocale, config.TargetLocale, slicedTerms);
+            IReadOnlyList<SubSegmentTermHint> canonicalTerms = canonicalTermProvider is not null ? canonicalTermProvider(batch) : [];
+            string sysPrompt = BuildSystemPrompt(config.SourceLocale, config.TargetLocale, slicedTerms, canonicalTerms);
             string userPrompt = BuildUserPrompt(batch);
 
             AiProviderCallResult res = config.ProviderKind switch
@@ -133,17 +137,44 @@ public sealed class AiBatchCoordinator
         }
     }
 
-    private static string BuildSystemPrompt(string srcLang, string dstLang, IReadOnlyList<GlossaryTermDto> terms)
+    /// <summary>
+    /// Builds the structured localization system prompt injecting project glossary rules first,
+    /// followed by deduplicated high-confidence N5→N6 canonical game terminology from stacked <c>.locdict</c> stores.
+    /// </summary>
+    public static string BuildSystemPrompt(
+        string srcLang,
+        string dstLang,
+        IReadOnlyList<GlossaryTermDto> terms,
+        IReadOnlyList<SubSegmentTermHint>? canonicalTerms = null)
     {
         StringBuilder sb = new();
         sb.AppendLine($"You are an expert Skyrim SE mod localizer translating from {srcLang} to {dstLang}.");
         sb.AppendLine("Preserve ALL engine placeholders verbatim: <Alias=...>, <Global=...>, <mag>, <dur>, [pagebreak], %s, %d, \\n.");
         sb.AppendLine("Return JSON strictly matching: {\"translations\":[{\"unit_id\":123,\"translated_text\":\"...\",\"notes\":\"\"}]}.");
+        HashSet<string> coveredTerms = new(StringComparer.OrdinalIgnoreCase);
+
         if (terms.Count > 0)
         {
-            sb.AppendLine("Enforce these active glossary terms:");
+            sb.AppendLine("Enforce these active project glossary terms (highest priority):");
             foreach (GlossaryTermDto t in terms)
+            {
+                coveredTerms.Add(t.SourceTerm);
                 sb.AppendLine($"- {t.SourceTerm} => {t.TargetTerm} ({t.TermKind}, {t.GenderHint})");
+            }
+        }
+
+        if (canonicalTerms is not null && canonicalTerms.Count > 0)
+        {
+            List<SubSegmentTermHint> filtered = canonicalTerms.Where(c => !coveredTerms.Contains(c.SourceTerm)).ToList();
+            if (filtered.Count > 0)
+            {
+                sb.AppendLine("Canonical game terminology from stacked dictionaries (adapt grammatical gender/number naturally):");
+                foreach (SubSegmentTermHint c in filtered)
+                {
+                    string dom = SemanticDomainMapper.ToDbValue(c.Domain);
+                    sb.AppendLine($"- [{dom}] {c.SourceTerm} => {c.TargetTerm} ({c.ConfidencePct:F0}%, {c.SupportCount}x)");
+                }
+            }
         }
 
         return sb.ToString();

@@ -201,11 +201,24 @@ public sealed partial class JsonRpcDispatcher
         AiPreflightEstimate est = AiBatchCoordinator.Estimate(eligible, exProt, exPex, req);
 
         string jobId = $"ai-{DateTime.UtcNow:yyyyMMddHHmmss}";
+        var rigor = WorkspaceSessionStore.Load().DictionaryRigor ?? Domain.Dictionaries.DictionaryRigorConfig.Balanced;
+        Func<IReadOnlyList<TranslationUnitRowDto>, IReadOnlyList<Domain.Dictionaries.SubSegmentTermHint>>? canonicalProvider = null;
+        if (rigor.InjectN5IntoLlm)
+        {
+            var dictSnap = _dictRegistry.GetOrBuildSnapshot();
+            if (dictSnap.LoadedDictionaryCount > 0)
+            {
+                var matcher = new Persistence.Sqlite.Dictionaries.StackedDictionaryMatcher(dictSnap);
+                canonicalProvider = batch => matcher.ExtractCanonicalTermsForBatch(
+                    batch.Select(u => (u.RecordSig, u.SubrecordSig, u.SourceText)));
+            }
+        }
+
         var results = await _aiCoordinator.RunBatchesAsync(jobId, req, eligible, store.LoadAllGlossaryTerms(), prog =>
         {
             string note = JsonSerializer.Serialize(new { jsonrpc = "2.0", method = "ai.progress", @params = prog }, JsonOpts);
             _emitNotification(note);
-        }, CancellationToken.None);
+        }, CancellationToken.None, canonicalProvider);
 
         long branchId = store.GetProjectSummary().Branches.First(b => b.BranchSlug == req.BranchSlug).BranchId;
         var mapped = results.Select(r => (r.Item.UnitId, r.Item.TranslatedText, r.Item.Notes, r.QaPassed, r.QaJson, r.InTok, r.OutTok)).ToList();

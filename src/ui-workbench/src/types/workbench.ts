@@ -56,6 +56,36 @@ export interface GlossaryTermDto {
   notes: string;
 }
 
+export type AppThemeId = 'dark' | 'paper' | 'nordic' | 'obsidian' | 'parchment';
+export type UiFontId = 'system' | 'inter' | 'serif' | 'readable';
+export type MonoFontId = 'cascadia' | 'jetbrains' | 'consolas' | 'fira';
+
+export interface AppUserSettings {
+  uiLanguage: string;
+  theme: AppThemeId;
+  accentColor: string;
+  uiFontFamily: UiFontId;
+  monoFontFamily: MonoFontId;
+  uiFontSizePx: number;
+  editorFontSizePx: number;
+  gridRowHeightPx: number;
+  defaultSourceLocale: string;
+  defaultTargetLocale: string;
+  defaultPageSize: number;
+  defaultAutoPropagate: boolean;
+  defaultShowQuickFilters: boolean;
+  showTutorialOnStartup: boolean;
+}
+
+export interface ExternalLocaleInfo {
+  code: string;
+  name: string;
+  nativeName: string;
+  author: string;
+  keyCount: number;
+  filePath: string;
+}
+
 export interface RecentProjectEntry {
   path: string;
   name: string;
@@ -72,6 +102,149 @@ export interface InitialStateResult {
   recentProjects?: RecentProjectEntry[];
   pendingPluginPath?: string | null;
   suggestedLocProjPath?: string | null;
+  settings?: AppUserSettings;
+  externalLocales?: ExternalLocaleInfo[];
+  localesDir?: string;
+  dictionariesDir?: string;
+  workspaceSession?: ProjectWorkspaceSession | null;
+}
+
+export type SemanticDomain =
+  | 'general'
+  | 'items'
+  | 'namesActors'
+  | 'places'
+  | 'magicPerks'
+  | 'dialogueQuests'
+  | 'uiScripts';
+
+export type DictionaryTierKind = 'personal' | 'community' | 'officialBase' | 'workspaceHistory';
+
+export interface DictionaryMetadataDto {
+  dictId: string;
+  displayName: string;
+  gameId: string;
+  sourceLocale: string;
+  targetLocale: string;
+  tierKind: DictionaryTierKind;
+  version: string;
+  author: string;
+  description: string;
+  entryCount: number;
+  termStatCount: number;
+  filePath: string;
+  updatedAtUtc: string;
+}
+
+export interface RegisteredDictionaryItem {
+  metadata: DictionaryMetadataDto;
+  enabled: boolean;
+  priority: number;
+}
+
+export interface ActiveDictionaryRef {
+  dictId: string;
+  filePath: string;
+  enabled: boolean;
+  priority: number;
+  tierKind: DictionaryTierKind;
+}
+
+export interface DictionaryRigorConfig {
+  preset: 'conservative' | 'balanced' | 'exploratory' | 'custom';
+  minAutoFillConfidence: number;
+  allowN4AutoFill: boolean;
+  injectN5IntoLlm: boolean;
+}
+
+export interface DictionaryStateResponse {
+  dictionariesDir: string;
+  dictionaries: RegisteredDictionaryItem[];
+  rigor: DictionaryRigorConfig;
+}
+
+export interface SubSegmentTermHint {
+  sourceTerm: string;
+  targetTerm: string;
+  domain: SemanticDomain;
+  ngramLength: number;
+  confidencePct: number;
+  stabilityRatio: number;
+  shannonEntropy: number;
+  supportCount: number;
+  sourceDictId: string;
+}
+
+export type CascadeMatchLevel =
+  | 'none'
+  | 'n1ExactIdentity'
+  | 'n2ExactDomain'
+  | 'n3ExactGlobal'
+  | 'n4Structural'
+  | 'n5SubSegment'
+  | 'n6LlmContextual';
+
+export interface CascadeMatchResult {
+  unitId: number;
+  level: CascadeMatchLevel;
+  proposedTargetText?: string | null;
+  confidencePct: number;
+  stabilityRatio: number;
+  shannonEntropy: number;
+  eligibleForAutoFill: boolean;
+  blockedReason?: string | null;
+  sourceDictId?: string | null;
+  domain: SemanticDomain;
+  subSegmentHints: SubSegmentTermHint[];
+}
+
+export interface CascadeApplySummary {
+  evaluatedUnits: number;
+  autoFilledCount: number;
+  n1Count: number;
+  n2Count: number;
+  n3Count: number;
+  n4Count: number;
+  n4DegradedAmbiguousCount: number;
+  n5HintedUnitsCount: number;
+  skippedProtectedCount: number;
+  elapsedMilliseconds: number;
+}
+
+export interface PortableDictionaryEntry {
+  formKey: string;
+  recordSig: string;
+  subrecordSig: string;
+  semanticDomain: string;
+  sourceText: string;
+  targetText: string;
+  qualityWeight: number;
+}
+
+export interface WorkspaceTabState {
+  tabId: string;
+  branchSlug: string;
+  containerFilter: string;
+  searchQuery: string;
+  searchMode: SearchMode;
+  searchScope: SearchScope;
+  hitlState: HitlState | 'all';
+  sortField: string;
+  sortDirection: 'ASC' | 'DESC';
+  pageOffset: number;
+  selectedUnitId?: number | null;
+  scrollTopPx?: number;
+}
+
+export interface ProjectWorkspaceSession {
+  lastKnownPath: string;
+  layoutVersion: number;
+  activePerspective: string;
+  dockviewLayout?: unknown;
+  openTabs?: WorkspaceTabState[];
+  activeTabId: string;
+  columnWidths?: number[];
+  updatedAtUtc?: string;
 }
 
 export interface PickAndOpenResult extends Partial<InitialStateResult> {

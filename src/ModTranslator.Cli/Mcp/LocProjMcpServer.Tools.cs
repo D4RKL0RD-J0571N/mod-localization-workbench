@@ -1,7 +1,9 @@
 using System.Text.Json;
 using ModTranslator.AiGateway;
+using ModTranslator.Domain.Dictionaries;
 using ModTranslator.Domain.Models;
 using ModTranslator.Domain.Qa;
+using ModTranslator.Persistence.Sqlite.Dictionaries;
 
 namespace ModTranslator.Cli.Mcp;
 
@@ -26,7 +28,22 @@ public sealed partial class LocProjMcpServer
             new { type = "object", required = new[] { "branchSlug" }, properties = new { branchSlug = new { type = "string" } } }),
         BuildUpdateAssetTaskToolDef(),
         ToolDef("run_branch_qa", "Runs deterministic QA across a branch and returns summary counts plus top findings.",
-            new { type = "object", required = new[] { "branchSlug" }, properties = new { branchSlug = new { type = "string" } } })
+            new { type = "object", required = new[] { "branchSlug" }, properties = new { branchSlug = new { type = "string" } } }),
+        ToolDef("dictionary_list_active", "Lists active stacked .locdict community and base-game dictionaries loaded by the server.",
+            new { type = "object", properties = new { } }),
+        ToolDef("dictionary_lookup_terms", "Evaluates N1–N5 dictionary cascade and returns canonical N5 term chips with confidence/entropy for a source string.",
+            new
+            {
+                type = "object",
+                required = new[] { "sourceText" },
+                properties = new
+                {
+                    sourceText = new { type = "string" },
+                    recordSig = new { type = "string" },
+                    subrecordSig = new { type = "string" },
+                    formKey = new { type = "string" }
+                }
+            })
     ];
 
     private static object BuildSearchUnitsToolDef() => ToolDef(
@@ -147,12 +164,22 @@ public sealed partial class LocProjMcpServer
         UnitPageResult page = _store.QueryUnitsPage(new UnitQueryFilter(
             branch, offset, limit * 2, HitlStates: states, RecordSigs: recordSigs, SortField: "unitId"));
 
-        List<object> batch = BuildEnrichedBatch(branch, page.Rows, limit, skipPending, out string corpus);
+        List<(string RecSig, string SubSig, string SourceText)> batchRaw = [];
+        List<object> batch = BuildEnrichedBatch(branch, page.Rows, limit, skipPending, out string corpus, batchRaw);
         IReadOnlyList<GlossaryTermDto> activeGlossary = DeterministicQaLinter.SliceMatchingTerms(corpus, _store.LoadAllGlossaryTerms());
-        return new { branchSlug = branch, totalMatched = page.TotalMatched, returned = batch.Count, activeGlossary, units = batch };
+        IReadOnlyList<SubSegmentTermHint> canonicalDictionaryTerms = _dictMatcher is not null
+            ? _dictMatcher.ExtractCanonicalTermsForBatch(batchRaw)
+            : [];
+        return new { branchSlug = branch, totalMatched = page.TotalMatched, returned = batch.Count, activeGlossary, canonicalDictionaryTerms, units = batch };
     }
 
-    private List<object> BuildEnrichedBatch(string branch, IReadOnlyList<TranslationUnitRowDto> rows, int limit, bool skipPending, out string corpus)
+    private List<object> BuildEnrichedBatch(
+        string branch,
+        IReadOnlyList<TranslationUnitRowDto> rows,
+        int limit,
+        bool skipPending,
+        out string corpus,
+        List<(string RecSig, string SubSig, string SourceText)> batchRaw)
     {
         List<object> batch = [];
         List<string> texts = [];
@@ -165,6 +192,7 @@ public sealed partial class LocProjMcpServer
             if (skipPending && ctx.AiCandidates.Any(c => c.Status == "PENDING_REVIEW")) continue;
 
             texts.Add(row.SourceText);
+            batchRaw.Add((row.RecordSig, row.SubrecordSig, row.SourceText));
             batch.Add(new
             {
                 unitId = row.UnitId,
@@ -242,6 +270,31 @@ public sealed partial class LocProjMcpServer
         (int checkedCount, int errors, int warnings) = _store.RunQaAcrossBranch(branch);
         UnitPageResult findings = _store.QueryUnitsPage(new UnitQueryFilter(branch, 0, 50, QaSeverities: [QaSeverity.Error, QaSeverity.Warn]));
         return new { checkedCount, errors, warnings, topFindings = findings.Rows };
+    }
+
+    private object RunDictionaryListTool()
+    {
+        List<DictionaryMetadataDto> loaded = [];
+        foreach (ActiveDictionaryRef d in _activeDictionaries.Where(x => x.Enabled && File.Exists(x.FilePath)))
+        {
+            using LocDictStore store = LocDictStore.OpenReadOnly(d.FilePath);
+            loaded.Add(store.GetMetadata());
+        }
+
+        return new { count = loaded.Count, dictionaries = loaded };
+    }
+
+    private object RunDictionaryLookupTool(JsonElement args)
+    {
+        string sourceText = GetStr(args, "sourceText");
+        string recSig = GetStr(args, "recordSig", "INFO");
+        string subSig = GetStr(args, "subrecordSig", "NAM1");
+        string formKey = GetStr(args, "formKey");
+        if (_dictMatcher is null)
+            return new { activeDictionaries = 0, match = (CascadeMatchResult?)null };
+
+        CascadeMatchResult match = _dictMatcher.EvaluateUnit(0, formKey, recSig, subSig, sourceText, DictionaryRigorConfig.Balanced);
+        return new { activeDictionaries = _activeDictionaries.Count, match };
     }
 
     private static List<AiStructuredTranslationItem> ParseSubmittedItems(JsonElement args) =>

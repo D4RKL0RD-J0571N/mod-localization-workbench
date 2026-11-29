@@ -29,6 +29,7 @@ public sealed partial class JsonRpcDispatcher : IDisposable
     private readonly AiBatchCoordinator _aiCoordinator = new();
     private readonly AiConnectionDetector _aiDetector = new();
     private readonly McpStdioClientProvider _mcpClient = new();
+    private readonly DictionaryRegistryStore _dictRegistry = new();
     private string? _pendingPluginPath;
     private LocProjStore? _store;
 
@@ -75,6 +76,25 @@ public sealed partial class JsonRpcDispatcher : IDisposable
     private async Task<object?> RouteMethodAsync(string method, JsonElement p) => method switch
     {
         "app.getInitialState" => GetInitialState(),
+        "settings.get" => GetAppSettings(),
+        "settings.save" => SaveAppSettings(p),
+        "settings.reset" => ResetAppSettings(),
+        "i18n.listExternalLocales" => ListExternalLocales(),
+        "i18n.loadExternalLocale" => LoadExternalLocale(p),
+        "i18n.exportTemplate" => ExportLocaleTemplate(p),
+        "i18n.importLocaleFile" => ImportExternalLocaleFile(),
+        "session.getState" => GetWorkspaceSessionState(),
+        "session.saveProjectState" => SaveProjectWorkspaceSession(p),
+        "session.resetProjectLayout" => ResetProjectWorkspaceLayout(p),
+        "dictionary.list" => ListDictionariesState(),
+        "dictionary.updateStack" => UpdateDictionaryStack(p),
+        "dictionary.harvestBaseGame" => HarvestBaseGameDictionary(p),
+        "dictionary.harvestFromLocProj" => HarvestFromCurrentLocProj(p),
+        "dictionary.applyCascade" => ApplyDictionaryCascade(p),
+        "dictionary.evaluateUnit" => EvaluateUnitWithDictionaries(p),
+        "dictionary.search" => SearchDictionaryEntries(p),
+        "dictionary.export" => ExportDictionaryFile(p),
+        "dictionary.import" => ImportDictionaryFile(),
         "project.pickAndOpen" => PickAndOpenProject(),
         "project.openPath" => OpenProjectByPath(p),
         "project.listRecent" => RecentProjectsRegistry.LoadValid(),
@@ -133,11 +153,17 @@ public sealed partial class JsonRpcDispatcher : IDisposable
         string? pending = _pendingPluginPath;
         _pendingPluginPath = null;
         IReadOnlyList<RecentProjectEntry> recents = RecentProjectsRegistry.LoadValid();
+        AppUserSettings settings = AppSettingsStore.Load();
+        IReadOnlyList<ExternalLocaleInfo> externalLocales = AppLocaleRegistry.ListExternalLocales();
+        string localesDir = AppLocaleRegistry.GetUserLocalesDir();
+        string dictionariesDir = DictionaryRegistryStore.GetDictionariesDir();
+        WorkspaceSessionState sessionState = WorkspaceSessionStore.Load();
 
         if (_store is null)
-            return new { hasProject = false, recentProjects = recents, pendingPluginPath = pending, suggestedLocProjPath = string.IsNullOrEmpty(pending) ? null : SuggestLocProjPathForPlugin(pending) };
+            return new { hasProject = false, recentProjects = recents, pendingPluginPath = pending, suggestedLocProjPath = string.IsNullOrEmpty(pending) ? null : SuggestLocProjPathForPlugin(pending), settings, externalLocales, localesDir, dictionariesDir, workspaceSession = (ProjectWorkspaceSession?)null };
 
         ProjectSummaryDto summary = _store.GetProjectSummary();
+        ProjectWorkspaceSession? projectSession = WorkspaceSessionStore.FindProjectSession(sessionState, summary.ProjectId, _store.DatabasePath);
         return new
         {
             hasProject = true,
@@ -145,7 +171,12 @@ public sealed partial class JsonRpcDispatcher : IDisposable
             project = summary,
             glossary = _store.LoadAllGlossaryTerms(),
             recentProjects = recents,
-            pendingPluginPath = pending
+            pendingPluginPath = pending,
+            settings,
+            externalLocales,
+            localesDir,
+            dictionariesDir,
+            workspaceSession = projectSession
         };
     }
 

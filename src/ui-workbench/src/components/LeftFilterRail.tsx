@@ -1,4 +1,6 @@
 import { RotateCcw } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
+import type { TranslationKey } from '../i18n/en';
 import type { HitlState, PexSafetyTier, QaSeverity, TargetPresenceFilter, UpstreamDiffStatus } from '../types/workbench';
 
 interface LeftFilterRailProps {
@@ -25,14 +27,14 @@ interface LeftFilterRailProps {
   onResetFilters: () => void;
 }
 
-const STATE_OPTIONS: Array<{ key: HitlState | 'all'; dbKey?: string; label: string }> = [
-  { key: 'all', label: 'All Units' },
-  { key: 'untranslated', dbKey: 'UNTRANSLATED', label: 'Untranslated' },
-  { key: 'mtSuggested', dbKey: 'MT_SUGGESTED', label: 'MT Suggested' },
-  { key: 'needsReview', dbKey: 'NEEDS_REVIEW', label: 'Needs Review' },
-  { key: 'humanEdited', dbKey: 'HUMAN_EDITED', label: 'Human Edited' },
-  { key: 'approved', dbKey: 'APPROVED', label: 'Approved' },
-  { key: 'locked', dbKey: 'LOCKED', label: 'Locked' }
+const STATE_OPTIONS: Array<{ key: HitlState | 'all'; dbKey?: string; labelKey: TranslationKey }> = [
+  { key: 'all', labelKey: 'filter.allUnits' },
+  { key: 'untranslated', dbKey: 'UNTRANSLATED', labelKey: 'filter.untranslated' },
+  { key: 'mtSuggested', dbKey: 'MT_SUGGESTED', labelKey: 'filter.mtSuggested' },
+  { key: 'needsReview', dbKey: 'NEEDS_REVIEW', labelKey: 'filter.needsReview' },
+  { key: 'humanEdited', dbKey: 'HUMAN_EDITED', labelKey: 'filter.humanEdited' },
+  { key: 'approved', dbKey: 'APPROVED', labelKey: 'filter.approved' },
+  { key: 'locked', dbKey: 'LOCKED', labelKey: 'filter.locked' }
 ];
 
 const TARGET_PRESENCE_OPTIONS: Array<{ key: TargetPresenceFilter; label: string }> = [
@@ -44,8 +46,9 @@ const TARGET_PRESENCE_OPTIONS: Array<{ key: TargetPresenceFilter; label: string 
   { key: 'hasPendingCandidates', label: 'Has AI Candidates' }
 ];
 
-/** Renders dynamic database facet filters in the left rail. */
+/** Renders localized dynamic database facet filters in the left rail. */
 export function LeftFilterRail(props: LeftFilterRailProps) {
+  const { t } = useI18n();
   const totalCount = Object.values(props.stateCounts).reduce((a, b) => a + b, 0);
   const dynamicRecords = Object.entries(props.recordCounts).sort((a, b) => b[1] - a[1]);
 
@@ -53,31 +56,31 @@ export function LeftFilterRail(props: LeftFilterRailProps) {
     <aside className="left-rail">
       {props.activeFilterCount > 0 && (
         <button className="btn btn-sm btn-primary" style={{ justifyContent: 'center' }} onClick={props.onResetFilters}>
-          <RotateCcw size={12} /> Reset Filters ({props.activeFilterCount})
+          <RotateCcw size={12} /> {t('filter.reset', { count: props.activeFilterCount })}
         </button>
       )}
 
       <div>
-        <div className="section-label">Source Container</div>
+        <div className="section-label">{t('filter.container')}</div>
         {['', ...props.containers].map((c) => (
           <button key={c || 'all'} type="button" className={`filter-item ${props.selectedContainer === c ? (c ? 'active' : 'active-default') : ''}`} onClick={() => props.onSelectContainer(c)}>
-            <span className="truncate">{c || 'All Containers'}</span>
+            <span className="truncate">{c || t('filter.allContainers')}</span>
           </button>
         ))}
       </div>
 
       <div>
-        <div className="section-label">HITL Workflow State</div>
+        <div className="section-label">{t('filter.hitlState')}</div>
         {STATE_OPTIONS.map((opt) => (
           <button key={opt.key} type="button" className={`filter-item ${props.selectedState === opt.key ? (opt.key === 'all' ? 'active-default' : 'active') : ''}`} onClick={() => props.onSelectState(opt.key)}>
-            <span>{opt.label}</span>
+            <span>{t(opt.labelKey)}</span>
             <span className="mono" style={{ fontSize: 11 }}>{opt.dbKey ? (props.stateCounts[opt.dbKey] ?? 0) : totalCount}</span>
           </button>
         ))}
       </div>
 
       <div>
-        <div className="section-label">Target &amp; Content Filter</div>
+        <div className="section-label">{t('filter.targetContent')}</div>
         <select className="select" style={{ width: '100%' }} value={props.targetPresence} onChange={(e) => props.onSelectTargetPresence(e.target.value as TargetPresenceFilter)}>
           {TARGET_PRESENCE_OPTIONS.map((opt) => (
             <option key={opt.key} value={opt.key}>{opt.label}</option>
@@ -86,33 +89,33 @@ export function LeftFilterRail(props: LeftFilterRailProps) {
       </div>
 
       <div>
-        <div className="section-label">Upstream Diff &amp; QA</div>
+        <div className="section-label">{t('filter.diffQa')}</div>
         {[
-          { key: 'all' as const, label: 'All Diffs', db: '' },
-          { key: 'sourceModified' as const, label: 'Source Modified', db: 'SOURCE_MODIFIED' },
-          { key: 'added' as const, label: 'Added Upstream', db: 'ADDED' },
-          { key: 'removed' as const, label: 'Removed Upstream', db: 'REMOVED' }
+          { key: 'all' as const, labelKey: 'filter.allDiffs' as TranslationKey, db: '' },
+          { key: 'sourceModified' as const, labelKey: 'filter.sourceModified' as TranslationKey, db: 'SOURCE_MODIFIED' },
+          { key: 'added' as const, labelKey: 'filter.addedUpstream' as TranslationKey, db: 'ADDED' },
+          { key: 'removed' as const, labelKey: 'filter.removedUpstream' as TranslationKey, db: 'REMOVED' }
         ].map((d) => (
           <button key={d.key} type="button" className={`filter-item ${props.selectedDiff === d.key ? (d.key === 'all' ? 'active-default' : 'active') : ''}`} onClick={() => props.onSelectDiff(d.key)}>
-            <span>{d.label}</span>
+            <span>{t(d.labelKey)}</span>
             {d.db && <span className="mono" style={{ fontSize: 11 }}>{props.diffCounts[d.db] ?? 0}</span>}
           </button>
         ))}
         {[
-          { key: 'all' as const, label: 'Any QA Severity', db: '' },
-          { key: 'error' as const, label: 'QA Errors', db: 'ERROR' },
-          { key: 'warn' as const, label: 'QA Warnings', db: 'WARN' },
-          { key: 'info' as const, label: 'QA Info / Encoding', db: 'INFO' }
+          { key: 'all' as const, labelKey: 'filter.anyQa' as TranslationKey, db: '' },
+          { key: 'error' as const, labelKey: 'filter.qaErrors' as TranslationKey, db: 'ERROR' },
+          { key: 'warn' as const, labelKey: 'filter.qaWarnings' as TranslationKey, db: 'WARN' },
+          { key: 'info' as const, labelKey: 'filter.qaInfo' as TranslationKey, db: 'INFO' }
         ].map((q) => (
           <button key={q.key} type="button" className={`filter-item ${props.selectedQa === q.key ? (q.key === 'all' ? 'active-default' : 'active') : ''}`} onClick={() => props.onSelectQa(q.key)}>
-            <span>{q.label}</span>
+            <span>{t(q.labelKey)}</span>
             {q.db && <span className="mono" style={{ fontSize: 11 }}>{props.qaCounts[q.db] ?? 0}</span>}
           </button>
         ))}
       </div>
 
       <div>
-        <div className="section-label">Record Type ({dynamicRecords.length})</div>
+        <div className="section-label">{t('filter.recordType', { count: dynamicRecords.length })}</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
           <button className={`btn btn-sm ${props.selectedRecordSig === '' ? 'btn-primary' : ''}`} onClick={() => props.onSelectRecordSig('')}>ALL</button>
           {dynamicRecords.map(([sig, count]) => (
@@ -124,7 +127,7 @@ export function LeftFilterRail(props: LeftFilterRailProps) {
       </div>
 
       <div>
-        <div className="section-label">PEX Safety Tier</div>
+        <div className="section-label">{t('filter.pexTier')}</div>
         <select className="select" style={{ width: '100%' }} value={props.selectedPexTier} onChange={(e) => props.onSelectPexTier(e.target.value as PexSafetyTier | 'all')}>
           <option value="all">All Script Tiers</option>
           <option value="tier1UiSafe">Tier 1 — UI Safe</option>

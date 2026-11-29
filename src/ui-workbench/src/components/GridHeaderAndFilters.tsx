@@ -4,6 +4,7 @@ import {
   ArrowDown, ArrowUp, CheckSquare, ChevronDown, ClipboardCopy, ClipboardPaste,
   Columns3, CopyCheck, Database, Filter, Search, Undo2, X
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 import type { SearchMode, SearchScope } from '../types/workbench';
 
 export interface GridToolbarProps {
@@ -41,6 +42,7 @@ function SheetToolsMenu(props: {
   onPasteTsv: () => void;
   onResetColumns: () => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -53,25 +55,25 @@ function SheetToolsMenu(props: {
 
   return (
     <div ref={wrapRef} style={{ position: 'relative' }}>
-      <button type="button" className="btn btn-sm" onClick={() => setOpen((v) => !v)} title="Spreadsheet & clipboard tools">
-        Sheet <ChevronDown size={11} />
+      <button type="button" className="btn btn-sm" onClick={() => setOpen((v) => !v)} title={t('grid.sheet')}>
+        {t('grid.sheet')} <ChevronDown size={11} />
       </button>
       {open && (
         <div className="popover-menu">
           <button type="button" className="ctx-item" onClick={() => { props.onPropagateSameSource(); setOpen(false); }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><CopyCheck size={12} /> Fill Identical Sources</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><CopyCheck size={12} /> {t('grid.fillIdentical')}</span>
           </button>
           <button type="button" className="ctx-item" onClick={() => { props.onCopyRowsTsv(); setOpen(false); }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><ClipboardCopy size={12} /> Copy Row(s) as TSV</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><ClipboardCopy size={12} /> {t('grid.copyTsv')}</span>
             <span className="ctx-shortcut">Ctrl+C</span>
           </button>
           <button type="button" className="ctx-item" onClick={() => { props.onPasteTsv(); setOpen(false); }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><ClipboardPaste size={12} /> Paste TSV / CSV</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><ClipboardPaste size={12} /> {t('grid.pasteTsv')}</span>
             <span className="ctx-shortcut">Ctrl+V</span>
           </button>
           <div className="ctx-sep" />
           <button type="button" className="ctx-item" onClick={() => { props.onResetColumns(); setOpen(false); }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Columns3 size={12} /> Reset Column Widths</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Columns3 size={12} /> {t('grid.resetCols')}</span>
           </button>
         </div>
       )}
@@ -81,6 +83,7 @@ function SheetToolsMenu(props: {
 
 /** Compact grid search, spreadsheet action bar, and pagination controls designed not to stack into 4 rows. */
 export function GridCommandToolbar(props: GridToolbarProps) {
+  const { t } = useI18n();
   const maxOffset = Math.max(0, Math.floor((props.totalMatched - 1) / props.pageSize) * props.pageSize);
   return (
     <div className="grid-toolbar">
@@ -90,7 +93,7 @@ export function GridCommandToolbar(props: GridToolbarProps) {
           <input
             className="input"
             style={{ width: '100%', paddingLeft: 26, paddingRight: 22, height: 25 }}
-            placeholder="Search text, FormKey, EDID..."
+            placeholder={t('grid.searchPlaceholder')}
             value={props.searchQuery}
             onChange={(e) => props.onSearchChange(e.target.value)}
             onKeyDown={(e) => {
@@ -99,7 +102,7 @@ export function GridCommandToolbar(props: GridToolbarProps) {
             }}
           />
           {props.searchQuery && (
-            <button type="button" className="btn btn-sm" style={{ position: 'absolute', right: 2, height: 20, width: 20, padding: 0, justifyContent: 'center', border: 'none', background: 'transparent' }} onClick={() => props.onSearchChange('')} title="Clear search (Esc)"><X size={12} /></button>
+            <button type="button" className="btn btn-sm" style={{ position: 'absolute', right: 2, height: 20, width: 20, padding: 0, justifyContent: 'center', border: 'none', background: 'transparent' }} onClick={() => props.onSearchChange('')} title="Esc"><X size={12} /></button>
           )}
         </div>
         <select className="select" style={{ height: 25 }} value={props.searchScope} onChange={(e) => props.onSearchScopeChange(e.target.value as SearchScope)} aria-label="Search scope">
@@ -117,12 +120,12 @@ export function GridCommandToolbar(props: GridToolbarProps) {
           <option value="fts5">FTS5</option>
         </select>
         <button type="button" className={`btn btn-sm ${props.caseSensitive ? 'btn-primary' : ''}`} onClick={props.onToggleCaseSensitive} title="Case-sensitive">Aa</button>
-        <button type="button" className={`btn btn-sm ${props.showQuickFilters ? 'btn-primary' : ''}`} onClick={props.onToggleQuickFilters} title="Toggle per-column quick filters"><Filter size={11} /> Cols</button>
+        <button type="button" className={`btn btn-sm ${props.showQuickFilters ? 'btn-primary' : ''}`} onClick={props.onToggleQuickFilters} title={t('grid.cols')}><Filter size={11} /> {t('grid.cols')}</button>
       </div>
 
       <div className="toolbar-cluster">
-        <button type="button" className="btn btn-sm" onClick={props.onUndo} title="Undo last edit/batch (Ctrl+Z)"><Undo2 size={11} /> Undo</button>
-        <button type="button" className="btn btn-sm" onClick={props.onCopySourceApproveSelected} title="Keep original source as final APPROVED translation (Alt+C)"><CheckSquare size={11} /> = Source ✓</button>
+        <button type="button" className="btn btn-sm" onClick={props.onUndo} title="Ctrl+Z"><Undo2 size={11} /> {t('grid.undo')}</button>
+        <button type="button" className="btn btn-sm" onClick={props.onCopySourceApproveSelected} title="Alt+C"><CheckSquare size={11} /> {t('grid.keepSource')}</button>
         <SheetToolsMenu
           onPropagateSameSource={props.onPropagateSameSource}
           onCopyRowsTsv={props.onCopyRowsTsv}
@@ -133,7 +136,7 @@ export function GridCommandToolbar(props: GridToolbarProps) {
           <>
             <span className="pill pill-mtsuggested">{props.selectedCount} sel</span>
             <button type="button" className="btn btn-sm" onClick={props.onOpenDataOps}><Database size={11} /> Bulk</button>
-            <button type="button" className="btn btn-sm" onClick={props.onClearSelection}>Clear</button>
+            <button type="button" className="btn btn-sm" onClick={props.onClearSelection}>{t('editor.clear')}</button>
           </>
         )}
         <span className="toolbar-divider" />
@@ -142,11 +145,11 @@ export function GridCommandToolbar(props: GridToolbarProps) {
           <option value={200}>200/pg</option>
           <option value={500}>500/pg</option>
         </select>
-        <button type="button" className="btn btn-sm" disabled={props.pageOffset <= 0} onClick={() => props.onPageChange(Math.max(0, props.pageOffset - props.pageSize))}>Prev</button>
+        <button type="button" className="btn btn-sm" disabled={props.pageOffset <= 0} onClick={() => props.onPageChange(Math.max(0, props.pageOffset - props.pageSize))}>{t('grid.prev')}</button>
         <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
           {props.totalMatched === 0 ? '0' : `${props.pageOffset + 1}–${Math.min(props.pageOffset + props.pageRowCount, props.totalMatched)} / ${props.totalMatched.toLocaleString()}`}
         </span>
-        <button type="button" className="btn btn-sm" disabled={props.pageOffset >= maxOffset} onClick={() => props.onPageChange(props.pageOffset + props.pageSize)}>Next</button>
+        <button type="button" className="btn btn-sm" disabled={props.pageOffset >= maxOffset} onClick={() => props.onPageChange(props.pageOffset + props.pageSize)}>{t('grid.next')}</button>
       </div>
     </div>
   );

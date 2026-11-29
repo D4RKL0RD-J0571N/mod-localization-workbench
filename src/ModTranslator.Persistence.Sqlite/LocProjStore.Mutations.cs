@@ -134,6 +134,62 @@ public sealed partial class LocProjStore
     public void RejectAiCandidate(long candidateId) => MarkCandidateStatus(candidateId, "REJECTED");
 
     /// <summary>
+    /// Applies deterministic N1–N4 dictionary cascade suggestions into <c>MT_SUGGESTED</c> inside one transaction.
+    /// Runs with <c>allowProtectedEdit = false</c> so SQLite <c>HITL_GUARD</c> strictly protects <c>APPROVED</c>/<c>LOCKED</c> units.
+    /// </summary>
+    public int ApplyDictionarySuggestionsBatch(IReadOnlyList<(long UnitId, string TargetText, string Reason)> suggestions)
+    {
+        if (suggestions.Count == 0)
+            return 0;
+
+        IReadOnlyList<GlossaryTermDto> terms = LoadAllGlossaryTerms();
+        int applied = 0;
+        using SqliteTransaction tx = _conn.BeginTransaction();
+        SetActorContext(ActorKind.TmPrefill, "dictionary-cascade", allowProtectedEdit: false, tx);
+
+        foreach ((long unitId, string targetText, string reason) in suggestions)
+        {
+            if (string.IsNullOrWhiteSpace(targetText))
+                continue;
+
+            TranslationUnitRowDto? current = TryLoadUnitById(unitId, tx);
+            if (current is null ||
+                current.HitlState is HitlState.HumanEdited or HitlState.Approved or HitlState.Locked ||
+                current.PexSafetyTier == PexSafetyTier.Tier3StructuralLocked)
+            {
+                continue;
+            }
+
+            IReadOnlyList<QaIssue> issues = _qaLinter.Validate(
+                current.RecordSig, current.SubrecordSig, current.StringTableKind, current.PexSafetyTier,
+                current.SourceText, targetText, current.FuzDurationMs, terms);
+            QaSeverity sev = DeterministicQaLinter.GetMaxSeverity(issues);
+
+            UpdateUnitTargetAndQa(unitId, targetText, current.ReviewerComment, HitlState.MtSuggested, sev, issues, tx);
+            AppendRevision(unitId, ActorKind.TmPrefill, "dictionary-cascade", current.HitlState, HitlState.MtSuggested, current.TargetText, targetText, reason, tx);
+            applied++;
+        }
+
+        tx.Commit();
+        return applied;
+    }
+
+    private TranslationUnitRowDto? TryLoadUnitById(long unitId, SqliteTransaction tx)
+    {
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = $"""
+            SELECT {UnitSelectColumns}
+            FROM translation_units u
+            JOIN source_containers c ON c.container_id = u.container_id
+            WHERE u.unit_id = $uid;
+            """;
+        cmd.Parameters.AddWithValue("$uid", unitId);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        return r.Read() ? MapUnitRow(r) : null;
+    }
+
+    /// <summary>
     /// Runs deterministic QA across every non-empty unit in a branch and persists updated severity flags.
     /// </summary>
     public (int Checked, int Errors, int Warnings) RunQaAcrossBranch(string branchSlug)
