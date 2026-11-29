@@ -48,7 +48,8 @@ public sealed record TranslationUnitRowDto(
     int? FuzDurationMs,
     string ReviewerComment,
     string ContainerPath,
-    string UpdatedAtUtc);
+    string UpdatedAtUtc,
+    string RereadingText = "");
 
 /// <summary>
 /// Single deterministic QA issue emitted by <see cref="Qa.DeterministicQaLinter"/>.

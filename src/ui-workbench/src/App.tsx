@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { callRpc, subscribeNotifications } from './rpc/bridge';
+import { openPopoutPanelWindow, registerPrimaryPopoutHub, type PopoutSharedState } from './rpc/popoutSync';
 import type {
   AiPreflightEstimate, AppUserSettings, AssetTaskDto, CascadeMatchResult, ContextMenuState,
   ExportBuildResultDto, ExternalLocaleInfo, GlossaryTermDto, HitlState, InitialStateResult,
-  PexSafetyTier, PickAndOpenResult, ProjectSummaryDto, ProjectWorkspaceSession, QaSeverity,
+  PerspectiveId, PexSafetyTier, PickAndOpenResult, ProjectSummaryDto, ProjectWorkspaceSession, QaSeverity,
   RecentProjectEntry, SearchMode, SearchScope, TargetPresenceFilter, TranslationUnitRowDto,
   UnitContextInspectorDto, UnitPageResult, UnitQueryFilter, UpstreamDiffStatus
 } from './types/workbench';
@@ -23,6 +24,9 @@ import { VirtualizedUnitGrid } from './components/VirtualizedUnitGrid';
 import { ProtectedTagEditor } from './components/ProtectedTagEditor';
 import { RightInspectorPane } from './components/RightInspectorPane';
 import { DictionaryManagerPanel } from './components/dictionaries/DictionaryManagerPanel';
+import { ConsistencyAndMatrixPanel } from './components/phase2/ConsistencyAndMatrixPanel';
+import { BsaBrowserModal } from './components/phase2/BsaBrowserModal';
+import { PopoutPanelHost } from './components/phase2/PopoutPanelHost';
 import { DockPanelProvider } from './components/dock/DockPanelContext';
 import { WorkbenchDockHost } from './components/dock/WorkbenchDockHost';
 import { AssetChecklistView } from './components/AssetChecklistView';
@@ -34,6 +38,8 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 
 function errMsg(e: unknown): string { return e instanceof Error ? e.message : String(e); }
 
+const VALID_PERSPECTIVES: PerspectiveId[] = ['fast-translation', 'review-qa', 'multi-mod', 'consistency-rules'];
+
 interface ShellProps {
   settings: AppUserSettings;
   hydrateFromHost: (s?: AppUserSettings) => void;
@@ -42,16 +48,25 @@ interface ShellProps {
   onHostLocales: (locales?: ExternalLocaleInfo[], localesDir?: string) => void;
 }
 
-/** Root provider binding persistent user settings and live application UI i18n. */
+/** Root provider binding persistent user settings, live application UI i18n, and single-bridge Pop-Out windows. */
 export function App() {
   const { settings, hydrateFromHost, updateSettings, resetSettings } = useAppSettings();
   const [externalLocales, setExternalLocales] = useState<ExternalLocaleInfo[]>([]);
   const [localesDir, setLocalesDir] = useState<string>('locales');
+  const popoutPanelId = useMemo(() => new URLSearchParams(window.location.search).get('popout'), []);
 
   const onHostLocales = useCallback((locales?: ExternalLocaleInfo[], dir?: string) => {
     if (locales) setExternalLocales(locales);
     if (dir) setLocalesDir(dir);
   }, []);
+
+  if (popoutPanelId) {
+    return (
+      <I18nProvider locale={settings.uiLanguage} initialExternalLocales={externalLocales} initialLocalesDir={localesDir}>
+        <PopoutPanelHost panelId={popoutPanelId} />
+      </I18nProvider>
+    );
+  }
 
   return (
     <I18nProvider locale={settings.uiLanguage} initialExternalLocales={externalLocales} initialLocalesDir={localesDir}>
@@ -80,7 +95,10 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
   const [isLoading, setIsLoading] = useState(false);
   const [showLeftRail, setShowLeftRail] = useState(true);
   const [showRightInspector, setShowRightInspector] = useState(true);
+  const [perspective, setPerspective] = useState<PerspectiveId>('fast-translation');
+  const [perspectiveNonce, setPerspectiveNonce] = useState(0);
   const [dockResetNonce, setDockResetNonce] = useState(0);
+  const [bsaModal, setBsaModal] = useState<{ open: boolean; archivePath?: string }>({ open: false });
 
   const [selectedState, setSelectedState] = useState<HitlState | 'all'>('all');
   const [selectedDiff, setSelectedDiff] = useState<UpstreamDiffStatus | 'all'>('all');
@@ -134,10 +152,43 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
     return () => window.removeEventListener('keydown', onGlobalKey);
   }, []);
 
+  const popoutHubRef = useRef<{ broadcastState: (state: PopoutSharedState) => void; dispose: () => void } | null>(null);
+  const latestPopoutStateRef = useRef<PopoutSharedState>({
+    projectName: '',
+    branchSlug: '',
+    theme: settings.theme,
+    accentColor: settings.accentColor,
+    uiLanguage: settings.uiLanguage
+  });
+
+  useEffect(() => {
+    const hub = registerPrimaryPopoutHub(() => latestPopoutStateRef.current);
+    popoutHubRef.current = hub;
+    return () => {
+      hub.dispose();
+      popoutHubRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const next: PopoutSharedState = {
+      projectName: project?.name ?? '',
+      branchSlug,
+      theme: settings.theme,
+      accentColor: settings.accentColor,
+      uiLanguage: settings.uiLanguage,
+      inspector,
+      dictionaryMatch
+    };
+    latestPopoutStateRef.current = next;
+    popoutHubRef.current?.broadcastState(next);
+  }, [project?.name, branchSlug, settings.theme, settings.accentColor, settings.uiLanguage, inspector, dictionaryMatch]);
+
   // Persist active tab filter state into workspace.state.json keyed by projectId
   useEffect(() => {
     if (!project || !branchSlug) return;
     session.scheduleSave({
+      activePerspective: perspective,
       openTabs: [{
         tabId: 'tab-all',
         branchSlug,
@@ -153,7 +204,7 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
       }],
       activeTabId: 'tab-all'
     });
-  }, [project, branchSlug, selectedContainer, searchQuery, searchMode, searchScope, selectedState, sortField, sortDirection, pageOffset, inspector?.unit.unitId, session]);
+  }, [project, branchSlug, perspective, selectedContainer, searchQuery, searchMode, searchScope, selectedState, sortField, sortDirection, pageOffset, inspector?.unit.unitId, session]);
 
   // Evaluate live N1–N5 dictionary match & N5 word chips for the selected unit
   useEffect(() => {
@@ -187,7 +238,11 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
     if (!state.hasProject || !state.project) return;
     setProject(state.project);
     if (state.databasePath) setDatabasePath(state.databasePath);
-    if (state.workspaceSession !== undefined) setHostProjectSession(state.workspaceSession ?? null);
+    if (state.workspaceSession !== undefined) {
+      setHostProjectSession(state.workspaceSession ?? null);
+      const savedPersp = state.workspaceSession?.activePerspective as PerspectiveId | undefined;
+      if (savedPersp && VALID_PERSPECTIVES.includes(savedPersp)) setPerspective(savedPersp);
+    }
     if (state.glossary) setGlossary(state.glossary);
 
     const exists = state.project.branches.some((b) => b.branchSlug === branchSlug);
@@ -247,8 +302,13 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
       } catch (e) { notify('error', errMsg(e)); }
       return;
     }
-    const sources = paths.filter((p) => /\.(esp|esm|esl|pex|txt)$/i.test(p));
-    if (sources.length === 0) { notify('warn', 'Drop a .esp, .esm, .esl, .pex, .txt, or .locproj file.'); return; }
+    const bsaDrop = paths.find((p) => p.toLowerCase().endsWith('.bsa'));
+    if (bsaDrop && project && branchSlug) {
+      setBsaModal({ open: true, archivePath: bsaDrop });
+      return;
+    }
+    const sources = paths.filter((p) => /\.(esp|esm|esl|pex|txt|xml|json)$/i.test(p));
+    if (sources.length === 0) { notify('warn', 'Drop a .esp, .esm, .esl, .pex, .txt, .xml, .json, .bsa, or .locproj file.'); return; }
     if (!project || !branchSlug) { setQuickSetup({ open: true, pluginPath: sources[0] }); return; }
     try {
       const r = await callRpc<{ importedFiles: number; added: number; modified: number }>('project.importFilesByPath', { branchSlug, paths: sources });
@@ -261,6 +321,9 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
     if (method === 'ai.progress') {
       const p = params as { completedBatches: number; totalBatches: number; candidatesCreated: number };
       notify('info', `AI Batch: ${p.completedBatches}/${p.totalBatches} · ${p.candidatesCreated} candidates`);
+    } else if (method === 'host.progress') {
+      const p = params as { message?: string; current?: number; total?: number };
+      if (p.message) notify('info', p.total ? `${p.message} (${p.current ?? 0}/${p.total})` : p.message);
     } else if (method === 'host.filesDropped') {
       const p = params as { paths?: string[] };
       if (p.paths && p.paths.length > 0) void handleDroppedPaths(p.paths);
@@ -337,6 +400,9 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
     renderGrid: () => (
       <VirtualizedUnitGrid
         rows={page.rows} totalMatched={page.totalMatched} activeFilterCount={activeFilterCount} sourceLocaleCode={srcCode}
+        containers={activeBranch?.containers ?? []}
+        selectedContainer={selectedContainer}
+        onSelectContainer={(v) => { setSelectedContainer(v); setPageOffset(0); }}
         rowHeightPx={settings.gridRowHeightPx} defaultShowQuickFilters={settings.defaultShowQuickFilters}
         selectedUnitId={inspector?.unit.unitId} selectedIds={selectedIds} inlineEditTrigger={inlineEditTrigger}
         searchQuery={searchQuery} searchMode={searchMode} searchScope={searchScope} caseSensitive={caseSensitive}
@@ -378,6 +444,34 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
         unit={inspector?.unit} sourceLocaleCode={srcCode} targetLocaleCode={dstCode}
         defaultAutoPropagate={settings.defaultAutoPropagate}
         dictionaryMatch={dictionaryMatch}
+        onLoadRereading={async () => {
+          if (!branchSlug) return;
+          try {
+            const r = await callRpc<{ cancelled?: boolean; fileName?: string; matchedUnits?: number }>('rereading.loadFile', { branchSlug });
+            if (r.cancelled) return;
+            notify('success', `Loaded rereading reference from ${r.fileName} (${r.matchedUnits ?? 0} matched).`);
+            await refreshGrid();
+            if (inspector) await actions.reloadInspector(inspector.unit.unitId);
+          } catch (e) { notify('error', errMsg(e)); }
+        }}
+        onClearRereading={async () => {
+          if (!branchSlug) return;
+          try {
+            await callRpc('rereading.clear', { branchSlug });
+            notify('info', 'Cleared side-by-side rereading reference column.');
+            await refreshGrid();
+            if (inspector) await actions.reloadInspector(inspector.unit.unitId);
+          } catch (e) { notify('error', errMsg(e)); }
+        }}
+        onAdoptRereading={async (unitId, approve) => {
+          if (!branchSlug) return;
+          try {
+            await callRpc('rereading.adopt', { branchSlug, unitId, approve });
+            notify('success', 'Adopted reference translation into target.');
+            await refreshAll();
+            await actions.reloadInspector(unitId);
+          } catch (e) { notify('error', errMsg(e)); }
+        }}
         onSave={actions.saveUnit} onSetState={actions.setHitlState}
       />
     ),
@@ -404,17 +498,29 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
         onProjectRefreshed={refreshAll}
         onDictionariesChanged={() => setDictRevision((r) => r + 1)}
       />
+    ),
+    renderConsistency: () => (
+      <ConsistencyAndMatrixPanel
+        branchSlug={branchSlug}
+        hasProject={Boolean(project)}
+        onNotify={notify}
+        onDataChanged={async () => {
+          await refreshAll();
+          if (inspector) await actions.reloadInspector(inspector.unit.unitId);
+        }}
+      />
     )
   };
 
   return (
     <div className="workbench-shell" onContextMenu={(e) => openContextMenu(e)}>
       <TopCommandStrip
-        project={project} activeBranchSlug={branchSlug} viewMode={viewMode} isLoading={isLoading}
+        project={project} activeBranchSlug={branchSlug} viewMode={viewMode} perspective={perspective} isLoading={isLoading}
         showLeftRail={showLeftRail} showRightInspector={showRightInspector}
         onOpenPlugin={() => void handleOpenPlugin()}
         onPickProject={() => void handleOpenAny()}
         onQuickImportFile={() => void handleQuickImportFile()}
+        onOpenBsaBrowser={() => setBsaModal({ open: true })}
         onBranchChange={(slug) => { setBranchSlug(slug); setPageOffset(0); setInspector(undefined); setSelectedIds(new Set()); }}
         onSyncBranches={async () => {
           if (!project || project.branches.length < 2) return;
@@ -437,10 +543,19 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
         }}
         onOpenExportModal={() => setShowExportModal(true)}
         onToggleView={setViewMode}
+        onChangePerspective={(nextPersp) => {
+          setPerspective(nextPersp);
+          setPerspectiveNonce((n) => n + 1);
+          setShowLeftRail(nextPersp !== 'review-qa');
+          setShowRightInspector(true);
+          session.scheduleSave({ activePerspective: nextPersp });
+        }}
+        onPopoutInspector={() => openPopoutPanelWindow('context-inspector')}
         onToggleLeftRail={() => setShowLeftRail((v) => !v)}
         onToggleRightInspector={() => setShowRightInspector((v) => !v)}
         onResetDockLayout={() => {
           void session.resetLayout();
+          setPerspective('fast-translation');
           setShowLeftRail(true);
           setShowRightInspector(true);
           setDockResetNonce((n) => n + 1);
@@ -499,6 +614,8 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
               key={project.projectId}
               projectId={project.projectId}
               initialLayout={initialSession?.dockviewLayout}
+              perspective={perspective}
+              perspectiveNonce={perspectiveNonce}
               showLeftRail={showLeftRail}
               showRightInspector={showRightInspector}
               resetNonce={dockResetNonce}
@@ -590,6 +707,16 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
           onReset={resetSettings}
           onNotify={notify}
           onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {bsaModal.open && project && (
+        <BsaBrowserModal
+          branchSlug={branchSlug}
+          initialArchivePath={bsaModal.archivePath}
+          onNotify={notify}
+          onImported={refreshAll}
+          onClose={() => setBsaModal({ open: false })}
         />
       )}
 

@@ -311,7 +311,8 @@ public sealed partial class LocProjStore
             """;
         cmd.Parameters.AddWithValue("$bid", branchId);
         using SqliteDataReader r = cmd.ExecuteReader();
-        while (r.Read()) list.Add((MapUnitRow(r), r.GetString(23)));
+        int hashOrd = r.GetOrdinal("source_hash_sha256");
+        while (r.Read()) list.Add((MapUnitRow(r), r.GetString(hashOrd)));
         return list;
     }
 

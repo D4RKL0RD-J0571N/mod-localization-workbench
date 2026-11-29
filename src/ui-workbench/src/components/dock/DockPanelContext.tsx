@@ -7,6 +7,7 @@ export interface DockPanelRenderers {
   renderEditor: () => ReactNode;
   renderInspector: () => ReactNode;
   renderDictionaries: () => ReactNode;
+  renderConsistency: () => ReactNode;
 }
 
 const DockPanelContext = createContext<DockPanelRenderers | null>(null);

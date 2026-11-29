@@ -111,16 +111,17 @@ public sealed class SubrecordRegistry
     #region Loading & Lookup
 
     /// <summary>
-    /// Loads the registry from a JSON configuration path (defaults to <c>configs/skyrimse.subrecords.json</c>).
+    /// Loads the registry from a JSON configuration path (defaults to <c>configs/skyrimse.subrecords.json</c>),
+    /// preferring external community files on disk and falling back to embedded assembly defaults in single-file mode.
     /// </summary>
     public static SubrecordRegistry LoadFromFile(string? path = null)
     {
-        string resolved = ResolveConfigPath(path ?? Path.Combine("configs", "skyrimse.subrecords.json"));
-        string json = File.ReadAllText(resolved);
+        string target = path ?? Path.Combine("configs", "skyrimse.subrecords.json");
+        string json = LoadConfigJson(target);
         RegistryFileDto dto = JsonSerializer.Deserialize<RegistryFileDto>(json, new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true
-        }) ?? throw new InvalidDataException($"Failed to parse subrecord registry: {resolved}");
+        }) ?? throw new InvalidDataException($"Failed to parse subrecord registry: {target}");
 
         return new SubrecordRegistry(dto);
     }
@@ -197,8 +198,22 @@ public sealed class SubrecordRegistry
     /// </summary>
     public static string ResolveConfigPath(string relativePath)
     {
+        if (TryResolveConfigPath(relativePath, out string resolved))
+            return resolved;
+
+        throw new FileNotFoundException($"Configuration file not found: {relativePath}");
+    }
+
+    /// <summary>
+    /// Attempts to resolve a configuration file on disk without throwing.
+    /// </summary>
+    public static bool TryResolveConfigPath(string relativePath, out string resolved)
+    {
         if (Path.IsPathRooted(relativePath) && File.Exists(relativePath))
-            return relativePath;
+        {
+            resolved = relativePath;
+            return true;
+        }
 
         string?[] roots = [AppContext.BaseDirectory, Environment.CurrentDirectory];
         foreach (string? root in roots)
@@ -209,12 +224,35 @@ public sealed class SubrecordRegistry
             {
                 string candidate = Path.Combine(dir.FullName, relativePath);
                 if (File.Exists(candidate))
-                    return candidate;
+                {
+                    resolved = candidate;
+                    return true;
+                }
                 dir = dir.Parent;
             }
         }
 
-        throw new FileNotFoundException($"Configuration file not found: {relativePath}");
+        resolved = string.Empty;
+        return false;
+    }
+
+    /// <summary>
+    /// Reads a JSON configuration from disk if present, falling back to an embedded assembly resource for standalone single-file execution.
+    /// </summary>
+    public static string LoadConfigJson(string relativePath)
+    {
+        if (TryResolveConfigPath(relativePath, out string resolved))
+            return File.ReadAllText(resolved);
+
+        string normalized = relativePath.Replace('\\', '/').TrimStart('/');
+        string fileOnly = $"configs/{Path.GetFileName(normalized)}";
+        var asm = typeof(SubrecordRegistry).Assembly;
+        using Stream? stream = asm.GetManifestResourceStream(normalized) ?? asm.GetManifestResourceStream(fileOnly);
+        if (stream is null)
+            throw new FileNotFoundException($"Configuration file not found on disk or in embedded resources: {relativePath}");
+
+        using StreamReader reader = new(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
     }
 
     #endregion

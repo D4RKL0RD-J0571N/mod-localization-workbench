@@ -73,6 +73,10 @@ public enum ContainerKind
     Pex,
     SkyUiTxt,
     McmJson,
+    FomodXml,
+    DsdJson,
+    GenericJson,
+    GenericXml,
     AssetDds,
     AssetPng
 }

@@ -44,16 +44,17 @@ public sealed class PexAllowlistRegistry
     #region Loading & Queries
 
     /// <summary>
-    /// Loads the PEX allowlist from JSON (defaults to <c>configs/skyrimse.pex-allowlist.json</c>).
+    /// Loads the PEX allowlist from JSON (defaults to <c>configs/skyrimse.pex-allowlist.json</c>),
+    /// falling back to embedded defaults when run from a standalone executable.
     /// </summary>
     public static PexAllowlistRegistry LoadFromFile(string? path = null)
     {
-        string resolved = SubrecordRegistry.ResolveConfigPath(path ?? Path.Combine("configs", "skyrimse.pex-allowlist.json"));
-        string json = File.ReadAllText(resolved);
+        string target = path ?? Path.Combine("configs", "skyrimse.pex-allowlist.json");
+        string json = SubrecordRegistry.LoadConfigJson(target);
         AllowlistFileDto dto = JsonSerializer.Deserialize<AllowlistFileDto>(json, new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true
-        }) ?? throw new InvalidDataException($"Failed to parse PEX allowlist: {resolved}");
+        }) ?? throw new InvalidDataException($"Failed to parse PEX allowlist: {target}");
 
         return new PexAllowlistRegistry(dto);
     }

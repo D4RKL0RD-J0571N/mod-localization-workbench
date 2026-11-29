@@ -14,7 +14,19 @@ namespace ModTranslator.Cli;
 /// </summary>
 public static class Program
 {
-    public static int Main(string[] args)
+    private static readonly HashSet<string> KnownCommands = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "version", "--version", "inspect", "bootstrap", "export-package", "mcp-serve",
+        "status", "mcp-call", "review-ops", "import", "help", "--help", "-h"
+    };
+
+    /// <summary>Returns true when the first CLI argument matches a supported headless/MCP command.</summary>
+    public static bool IsCliCommand(string? arg) => !string.IsNullOrWhiteSpace(arg) && KnownCommands.Contains(arg);
+
+    public static int Main(string[] args) => RunCli(args);
+
+    /// <summary>Executes CLI and MCP commands (shared by both standalone ModTranslator.Cli and unified ModLocalizationWorkbench.exe).</summary>
+    public static int RunCli(string[] args)
     {
         if (args.Length == 0)
             return PrintUsage();
@@ -22,6 +34,7 @@ public static class Program
         return args[0].ToLowerInvariant() switch
         {
             "version" or "--version" => PrintVersion(),
+            "help" or "--help" or "-h" => PrintUsage(0),
             "inspect" => RunInspect(args),
             "bootstrap" => RunBootstrap(args),
             "export-package" => RunExportPackage(args),
@@ -36,11 +49,13 @@ public static class Program
 
     private static int PrintVersion()
     {
-        string version = typeof(Program).Assembly
+        var asm = System.Reflection.Assembly.GetEntryAssembly() ?? typeof(Program).Assembly;
+        string name = asm.GetName().Name ?? "ModLocalizationWorkbench";
+        string version = asm
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
             .FirstOrDefault()?.InformationalVersion ?? "unknown";
-        Console.WriteLine($"ModTranslator.Cli {version.Split('+')[0]}");
+        Console.WriteLine($"{name} {version.Split('+')[0]}");
         return 0;
     }
 
@@ -200,10 +215,10 @@ public static class Program
         return (map, branches);
     }
 
-    private static int PrintUnknown(string cmd) { Console.Error.WriteLine($"Unknown command: {cmd}"); return PrintUsage(); }
-    private static int PrintUsage()
+    private static int PrintUnknown(string cmd) { Console.Error.WriteLine($"Unknown command: {cmd}"); return PrintUsage(1); }
+    private static int PrintUsage(int exitCode = 1)
     {
-        Console.WriteLine("Usage: ModTranslator.Cli <inspect|bootstrap|export-package|mcp-serve|status|mcp-call|review-ops> [options]");
-        return 1;
+        Console.WriteLine("Usage: ModLocalizationWorkbench <version|inspect|bootstrap|export-package|mcp-serve|status|mcp-call|review-ops|import> [options]");
+        return exitCode;
     }
 }

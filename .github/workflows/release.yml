@@ -35,23 +35,30 @@ jobs:
             throw "Tag $env:GITHUB_REF_NAME does not match Directory.Build.props version ($expected)"
           }
 
-      - name: Build, test, and package
+      - name: Build, test, and package single-file release
         shell: pwsh
         run: ./scripts/package-release.ps1
 
-      - name: Smoke-check staged CLI
+      - name: Smoke-check staged single-file executable CLI
         shell: pwsh
         run: |
-          $cli = Get-ChildItem dist -Recurse -Filter ModTranslator.Cli.exe | Select-Object -First 1
-          & $cli.FullName version
-          if ($LASTEXITCODE -ne 0) { throw 'CLI version check failed' }
+          $exe = Get-ChildItem dist -Filter '*standalone.exe' | Select-Object -First 1
+          $outFile = Join-Path $env:RUNNER_TEMP 'cli-version.txt'
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList 'version' -RedirectStandardOutput $outFile -Wait -PassThru
+          $out = (Get-Content $outFile -Raw).Trim()
+          Write-Host "CLI output: $out (exit $($p.ExitCode))"
+          if ($p.ExitCode -ne 0 -or -not $out.StartsWith('ModLocalizationWorkbench ')) {
+            throw "Single-file executable CLI version check failed (exit=$($p.ExitCode), out='$out')"
+          }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: portable-win-x64
+          name: mod-localization-workbench-win-x64
           path: |
             dist/*.zip
             dist/*.zip.sha256
+            dist/*standalone.exe
+            dist/*standalone.exe.sha256
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -60,5 +67,7 @@ jobs:
           files: |
             dist/*.zip
             dist/*.zip.sha256
+            dist/*standalone.exe
+            dist/*standalone.exe.sha256
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}

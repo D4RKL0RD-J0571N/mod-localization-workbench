@@ -293,7 +293,7 @@ public sealed partial class LocProjStore : IDisposable
             """;
         cmd.Parameters.AddWithValue("$bid", branchId);
         cmd.Parameters.AddWithValue("$path", relativePath);
-        cmd.Parameters.AddWithValue("$kind", kind.ToString().ToUpperInvariant());
+        cmd.Parameters.AddWithValue("$kind", ToDbContainerKind(kind));
         cmd.Parameters.AddWithValue("$size", byteSize);
         cmd.Parameters.AddWithValue("$sha", sha256);
         cmd.Parameters.AddWithValue("$flags", tes4Flags.HasValue ? (object)(long)tes4Flags.Value : DBNull.Value);
@@ -302,6 +302,19 @@ public sealed partial class LocProjStore : IDisposable
         cmd.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
         return Convert.ToInt64(cmd.ExecuteScalar());
     }
+
+    private static string ToDbContainerKind(ContainerKind kind) => kind switch
+    {
+        ContainerKind.SkyUiTxt => "SKYUI_TXT",
+        ContainerKind.McmJson => "MCM_JSON",
+        ContainerKind.FomodXml => "FOMOD_XML",
+        ContainerKind.DsdJson => "DSD_JSON",
+        ContainerKind.GenericJson => "GENERIC_JSON",
+        ContainerKind.GenericXml => "GENERIC_XML",
+        ContainerKind.AssetDds => "ASSET_DDS",
+        ContainerKind.AssetPng => "ASSET_PNG",
+        _ => kind.ToString().ToUpperInvariant()
+    };
 
     private void InsertContextGraph(long branchId, IReadOnlyList<ContextEntity> entities, IReadOnlyList<ContextEdge> edges, SqliteTransaction tx)
     {

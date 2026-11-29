@@ -14,6 +14,9 @@ interface ProtectedTagEditorProps {
   targetLocaleCode: string;
   defaultAutoPropagate?: boolean;
   dictionaryMatch?: CascadeMatchResult | null;
+  onLoadRereading?: () => void;
+  onClearRereading?: () => void;
+  onAdoptRereading?: (unitId: number, approve: boolean) => Promise<void>;
   onSave: (unitId: number, targetText: string, comment: string, approve: boolean, advanceNext?: boolean, propagateSameSource?: boolean) => Promise<void>;
   onSetState: (unitId: number, hitlState: HitlState) => Promise<void>;
 }
@@ -53,7 +56,7 @@ function setEditorContent(view: EditorView | null, nextText: string): void {
 }
 
 /** Dual-pane source/target editor protecting Bethesda engine tokens via atomic CodeMirror widgets. */
-export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, defaultAutoPropagate, dictionaryMatch, onSave, onSetState }: ProtectedTagEditorProps) {
+export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, defaultAutoPropagate, dictionaryMatch, onLoadRereading, onClearRereading, onAdoptRereading, onSave, onSetState }: ProtectedTagEditorProps) {
   const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -145,8 +148,32 @@ export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, d
           <button type="button" className="btn btn-sm" disabled={isPexLocked} onClick={() => void onSetState(unit.unitId, isLocked ? (unit.qaSeverity !== 'error' && draft.trim() ? 'approved' : 'humanEdited') : 'locked')}>
             {isLocked ? <Unlock size={12} /> : <Lock size={12} />} {isLocked ? t('editor.unlock') : t('editor.lock')}
           </button>
+          {onLoadRereading && (
+            <button type="button" className="btn btn-sm" onClick={onLoadRereading} title="Load comparison translation (.esp/.json DSD/.tsv/.locproj)">
+              {t('reread.load')}
+            </button>
+          )}
         </div>
       </div>
+
+      {unit.rereadingText && (
+        <div className="reread-banner" data-testid="reread-banner">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <span className="pill pill-mtsuggested mono" style={{ marginRight: 6 }}>{t('reread.label')}</span>
+            <span style={{ fontSize: 12 }}>{unit.rereadingText}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+            {onAdoptRereading && (
+              <button type="button" className="btn btn-sm btn-primary" disabled={isPexLocked} onClick={() => void onAdoptRereading(unit.unitId, false)}>
+                <Check size={11} /> {t('reread.adopt')}
+              </button>
+            )}
+            {onClearRereading && (
+              <button type="button" className="btn btn-sm" onClick={onClearRereading}>{t('reread.clear')}</button>
+            )}
+          </div>
+        </div>
+      )}
 
       <SubSegmentHintBar
         match={dictionaryMatch}

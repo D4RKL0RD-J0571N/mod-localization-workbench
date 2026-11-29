@@ -211,7 +211,32 @@ export const EN_STRINGS = {
   'dict.openFolder': 'Folder',
   'dict.searchPlaceholder': 'Search terms inside selected dictionary...',
   'dict.n5Guard': 'N5 Hints Only · Click chip to insert',
-  'dict.applySuggestion': 'Use Suggestion'
+  'dict.applySuggestion': 'Use Suggestion',
+
+  // Phase 2: Multi-Mod, Consistency, Matrix, BSA, Rereading, Perspectives & Pop-Out
+  'dock.consistency': 'Audit & Rules',
+  'dock.popout': 'Pop out panel to second window',
+  'persp.fast': 'Fast Translation',
+  'persp.review': 'Review & QA',
+  'persp.multimod': 'Multi-Mod & Dict',
+  'persp.consistency': 'Audit & Matrix',
+  'multimod.allMods': 'All Mods',
+  'bsa.open': 'BSA',
+  'bsa.title': 'BSA Archive Browser & Extractor',
+  'bsa.pickArchive': 'Open .BSA Archive',
+  'bsa.importSelected': 'Import Selected ({count})',
+  'reread.load': 'Reread',
+  'reread.label': 'Rereading Reference',
+  'reread.adopt': 'Adopt Reference',
+  'reread.clear': 'Clear Ref',
+  'audit.tabConsistency': 'Consistency',
+  'audit.tabMatrix': 'Matrix (rules/)',
+  'audit.runAudit': 'Run Cross-Mod Audit',
+  'audit.unify': 'Unify',
+  'audit.clean': 'Zero consistency conflicts detected across containers.',
+  'matrix.preview': 'Preview Matrix',
+  'matrix.apply': 'Apply Matrix',
+  'matrix.addRule': 'Add Rule'
 } as const;
 
 export type TranslationKey = keyof typeof EN_STRINGS;

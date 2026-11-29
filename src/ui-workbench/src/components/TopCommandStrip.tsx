@@ -1,7 +1,9 @@
 import {
+  Archive,
   BookOpen,
   CheckCircle2,
   Database,
+  ExternalLink,
   FileCode2,
   FilePlus2,
   FolderOpen,
@@ -16,7 +18,7 @@ import {
   Sparkles,
   SunMoon
 } from 'lucide-react';
-import type { ProjectSummaryDto } from '../types/workbench';
+import type { PerspectiveId, ProjectSummaryDto } from '../types/workbench';
 import { formatLocaleCode } from '../constants/languages';
 import { useI18n } from '../i18n/I18nContext';
 
@@ -26,12 +28,14 @@ interface TopCommandStripProps {
   project?: ProjectSummaryDto;
   activeBranchSlug: string;
   viewMode: WorkbenchViewMode;
+  perspective: PerspectiveId;
   isLoading: boolean;
   showLeftRail: boolean;
   showRightInspector: boolean;
   onOpenPlugin: () => void;
   onPickProject: () => void;
   onQuickImportFile: () => void;
+  onOpenBsaBrowser: () => void;
   onBranchChange: (slug: string) => void;
   onSyncBranches: () => void;
   onRunQa: () => void;
@@ -39,6 +43,8 @@ interface TopCommandStripProps {
   onOpenAiModal: () => void;
   onOpenExportModal: () => void;
   onToggleView: (mode: WorkbenchViewMode) => void;
+  onChangePerspective: (p: PerspectiveId) => void;
+  onPopoutInspector: () => void;
   onToggleLeftRail: () => void;
   onToggleRightInspector: () => void;
   onResetDockLayout: () => void;
@@ -65,9 +71,14 @@ export function TopCommandStrip(props: TopCommandStripProps) {
           <FolderOpen size={14} /> {t('top.open')}
         </button>
         {hasProject && (
-          <button type="button" className="btn" onClick={props.onQuickImportFile} title={t('top.importTitle')}>
-            <FilePlus2 size={14} /> {t('top.import')}
-          </button>
+          <>
+            <button type="button" className="btn" onClick={props.onQuickImportFile} title={t('top.importTitle')}>
+              <FilePlus2 size={14} /> {t('top.import')}
+            </button>
+            <button type="button" className="btn btn-icon" onClick={props.onOpenBsaBrowser} title={t('bsa.title')} aria-label={t('bsa.title')}>
+              <Archive size={14} />
+            </button>
+          </>
         )}
 
         {props.project ? (
@@ -101,6 +112,18 @@ export function TopCommandStrip(props: TopCommandStripProps) {
       <div className="top-group">
         {hasProject && props.viewMode === 'strings' && (
           <>
+            <select
+              className="select"
+              style={{ maxWidth: 122 }}
+              value={props.perspective}
+              onChange={(e) => props.onChangePerspective(e.target.value as PerspectiveId)}
+              aria-label="Workspace Perspective"
+            >
+              <option value="fast-translation">{t('persp.fast')}</option>
+              <option value="review-qa">{t('persp.review')}</option>
+              <option value="multi-mod">{t('persp.multimod')}</option>
+              <option value="consistency-rules">{t('persp.consistency')}</option>
+            </select>
             <button type="button" className={`btn btn-icon ${props.showLeftRail ? 'btn-active-subtle' : ''}`} onClick={props.onToggleLeftRail} title={t('top.toggleFilters')}>
               <PanelLeft size={14} />
             </button>
@@ -109,6 +132,9 @@ export function TopCommandStrip(props: TopCommandStripProps) {
             </button>
             <button type="button" className="btn btn-icon" onClick={props.onResetDockLayout} title={t('dock.resetLayout')} aria-label={t('dock.resetLayout')}>
               <LayoutGrid size={14} />
+            </button>
+            <button type="button" className="btn btn-icon" onClick={props.onPopoutInspector} title={t('dock.popout')} aria-label={t('dock.popout')}>
+              <ExternalLink size={14} />
             </button>
           </>
         )}

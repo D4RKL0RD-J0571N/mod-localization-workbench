@@ -31,6 +31,8 @@ MOCK_BRIDGE_JS = r"""
   window.__EXPORTED_TEMPLATE = false;
   window.__SAVED_SESSION = null;
   window.__CASCADE_APPLIED = false;
+  window.__REREAD_ADOPTED = false;
+  window.__MATRIX_PREVIEWED = false;
 
   const mockDictionaries = [
     {
@@ -62,7 +64,7 @@ MOCK_BRIDGE_JS = r"""
       recordSig: 'INFO', edid: 'SM_IntroGreet01', subrecordSig: 'NAM1', subrecordIndex: 0,
       stringTableKind: 'none', pexSafetyTier: 'na',
       sourceText: 'Follow me, <Alias=Player>. The mountain pass is not safe after dusk.',
-      targetText: '', hitlState: 'untranslated', diffStatus: 'base', previousSourceText: null,
+      targetText: '', rereadingText: '', hitlState: 'untranslated', diffStatus: 'base', previousSourceText: null,
       qaSeverity: 'ok', qaReportJson: '[]', fuzDurationMs: 4200, reviewerComment: '', containerPath: 'SampleMod.esp', updatedAtUtc: ''
     },
     {
@@ -260,6 +262,76 @@ MOCK_BRIDGE_JS = r"""
         }
         if (method === 'export.buildPackage') return respond(id, { outputDir: params.outputDir || 'release-build', exportedCount: 3, pexPatchedCount: 1, wroteFomod: true });
         if (method === 'qa.runBranchCheck') return respond(id, { checkedCount: 5, errors: 1, warnings: 1 });
+        if (method === 'consistency.audit') {
+          return respond(id, {
+            branchSlug: params.branchSlug || 'v2.0',
+            totalEvaluatedUnits: 5,
+            formKeyConflictCount: 0,
+            sourceTextConflictCount: 1,
+            officialDivergenceCount: 0,
+            conflicts: [{
+              conflictKey: 'TEXT|iron sword',
+              kind: 'sourceTextDivergence',
+              domain: 'items',
+              formKey: 'SampleMod.esp:000D62',
+              sourceText: 'Iron Sword',
+              allUnitIds: [101, 102],
+              variants: [
+                { targetText: 'Espada de hierro', occurrenceCount: 2, containers: ['SampleMod.esp'], unitIds: [101], isOfficialBase: true },
+                { targetText: 'Sable de hierro', occurrenceCount: 1, containers: ['scripts\\SM_MCM.pex'], unitIds: [102], isOfficialBase: false }
+              ]
+            }]
+          });
+        }
+        if (method === 'consistency.unify') return respond(id, { updatedCount: 1, skippedLockedCount: 0 });
+        if (method === 'matrix.listPresets') {
+          return respond(id, {
+            presets: [{
+              presetId: 'typography-cleanup',
+              displayName: 'Typography & Spacing Cleanup',
+              description: 'Starter rules preset',
+              author: 'Built-in',
+              rules: [{ name: 'Collapse spaces', enabled: true, pattern: '  +', replacement: ' ', isRegex: true, caseSensitive: false, domainFilter: 'ALL' }]
+            }]
+          });
+        }
+        if (method === 'matrix.apply') {
+          window.__MATRIX_PREVIEWED = true;
+          return respond(id, {
+            result: {
+              presetId: 'typography-cleanup',
+              dryRun: Boolean(params?.dryRun),
+              evaluatedCount: 5,
+              modifiedCount: 1,
+              skippedProtectedCount: 1,
+              previews: [{ unitId: 102, stableUnitKey: 'SampleMod.esp:000D65|BOOK|DESC|0', beforeText: 'Día 4:  Acampamos', afterText: 'Día 4: Acampamos' }]
+            }
+          });
+        }
+        if (method === 'bsa.pickAndList' || method === 'bsa.listEntries') {
+          return respond(id, {
+            cancelled: false,
+            archivePath: 'mods/SampleMod.bsa',
+            archiveName: 'SampleMod.bsa',
+            entries: [
+              { virtualPath: 'scripts\\SM_MCM.pex', extension: '.pex', importable: true },
+              { virtualPath: 'interface\\translations\\SampleMod_english.txt', extension: '.txt', importable: true }
+            ]
+          });
+        }
+        if (method === 'rereading.loadFile') {
+          sampleRows[0].rereadingText = 'Sígueme, <Alias=Player>. El paso de montaña es peligroso al anochecer.';
+          return respond(id, { cancelled: false, fileName: 'PreviousTranslation.esp', matchedUnits: 1 });
+        }
+        if (method === 'rereading.adopt') {
+          sampleRows[0].targetText = sampleRows[0].rereadingText;
+          window.__REREAD_ADOPTED = true;
+          return respond(id, { adopted: true });
+        }
+        if (method === 'rereading.clear') {
+          sampleRows.forEach((r) => { r.rereadingText = ''; });
+          return respond(id, { cleared: true });
+        }
         return respond(id, { ok: true });
       }
     }
@@ -395,6 +467,47 @@ def run_suite(url: str, shots_dir: Path | None) -> None:
                 page.wait_for_timeout(200)
                 assert page.evaluate("window.__CASCADE_APPLIED") is True
                 save_shot(page, shots_dir, "after_v2_01_dockview_dictionaries_1560.png")
+
+                # Phase 2: Multi-Mod tabs, Audit & Rules dock tab, Perspectives, BSA modal, Rereading reference
+                assert page.locator("[data-testid='multimod-tab-strip']").is_visible()
+                assert page.locator(".multimod-tab").count() == 3
+
+                page.locator(".dv-tab", has_text="Audit & Rules").click()
+                page.wait_for_timeout(150)
+                page.get_by_role("button", name="Run Cross-Mod Audit").click()
+                page.wait_for_timeout(200)
+                assert page.get_by_text("Iron Sword").is_visible()
+                page.get_by_role("button", name="Matrix (rules/)").click()
+                page.wait_for_timeout(150)
+                page.get_by_role("button", name="Preview Matrix").click()
+                page.wait_for_timeout(200)
+                assert page.evaluate("window.__MATRIX_PREVIEWED") is True
+                save_shot(page, shots_dir, "after_v2_02_audit_matrix_1560.png")
+
+                # Perspective switcher
+                page.locator("select[aria-label='Workspace Perspective']").select_option("consistency-rules")
+                page.wait_for_timeout(200)
+                assert page.locator(".workbench-dock-container").get_attribute("data-perspective") == "consistency-rules"
+                page.locator("select[aria-label='Workspace Perspective']").select_option("fast-translation")
+                page.wait_for_timeout(200)
+
+                # BSA Archive Browser modal
+                page.locator("button[aria-label='BSA Archive Browser & Extractor']").click()
+                page.wait_for_timeout(150)
+                page.get_by_role("button", name="Open .BSA Archive").click()
+                page.wait_for_timeout(200)
+                assert page.locator(".modal-box").get_by_text("scripts\\SM_MCM.pex").is_visible()
+                save_shot(page, shots_dir, "after_v2_03_bsa_browser_modal.png")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+
+                # Side-by-Side Rereading reference + Adopt Reference
+                page.get_by_role("button", name="Reread").click()
+                page.wait_for_timeout(250)
+                assert page.locator(".reread-banner").is_visible()
+                page.get_by_role("button", name="Adopt Reference").click()
+                page.wait_for_timeout(200)
+                assert page.evaluate("window.__REREAD_ADOPTED") is True
 
                 # Switch back to Context & Audit tab and test Reset Dock Layout + session persistence
                 page.locator(".dv-tab", has_text="Context & Audit").click()

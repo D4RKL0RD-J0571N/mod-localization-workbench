@@ -12,7 +12,7 @@ public sealed partial class LocProjStore
         u.string_table_kind, u.pex_safety_tier, u.source_text, u.target_text, u.hitl_state,
         u.upstream_diff_status, u.previous_source_text, u.qa_severity, u.qa_report_json,
         u.speaker_form_key, u.quest_form_key, u.dial_form_key, u.fuz_duration_ms, u.reviewer_comment,
-        c.relative_path, u.updated_at_utc
+        c.relative_path, u.updated_at_utc, u.rereading_text
         """;
 
     #region Virtualized Grid & Facet Queries
@@ -490,7 +490,7 @@ public sealed partial class LocProjStore
         Enum.Parse<QaSeverity>(r.GetString(14), true), r.GetString(15),
         r.IsDBNull(16) ? null : r.GetString(16), r.IsDBNull(17) ? null : r.GetString(17),
         r.IsDBNull(18) ? null : r.GetString(18), r.IsDBNull(19) ? null : r.GetInt32(19),
-        r.GetString(20), r.GetString(21), r.GetString(22));
+        r.GetString(20), r.GetString(21), r.GetString(22), r.FieldCount > 23 && !r.IsDBNull(23) ? r.GetString(23) : string.Empty);
 
     private SpeakerProfileDto? LoadSpeakerProfile(long branchId, string? speakerFormKey)
     {

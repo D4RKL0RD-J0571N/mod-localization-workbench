@@ -213,5 +213,30 @@ export const ES_STRINGS: Record<TranslationKey, string> = {
   'dict.openFolder': 'Carpeta',
   'dict.searchPlaceholder': 'Buscar términos en el diccionario seleccionado...',
   'dict.n5Guard': 'Solo sugerencias N5 · Clic para insertar',
-  'dict.applySuggestion': 'Usar Sugerencia'
+  'dict.applySuggestion': 'Usar Sugerencia',
+
+  // Fase 2: Multi-Mod, Consistencia, Matriz, BSA, Revisión, Perspectivas y Pop-Out
+  'dock.consistency': 'Auditoría y Reglas',
+  'dock.popout': 'Desprender panel en segunda ventana',
+  'persp.fast': 'Traducción Rápida',
+  'persp.review': 'Revisión y QA',
+  'persp.multimod': 'Multi-Mod y Dicc.',
+  'persp.consistency': 'Auditoría y Matriz',
+  'multimod.allMods': 'Todos los Mods',
+  'bsa.open': 'BSA',
+  'bsa.title': 'Explorador y Extractor de Archivos .BSA',
+  'bsa.pickArchive': 'Abrir Archivo .BSA',
+  'bsa.importSelected': 'Importar Selección ({count})',
+  'reread.load': 'Referencia',
+  'reread.label': 'Referencia de Revisión',
+  'reread.adopt': 'Adoptar Referencia',
+  'reread.clear': 'Quitar Ref.',
+  'audit.tabConsistency': 'Consistencia',
+  'audit.tabMatrix': 'Matriz (rules/)',
+  'audit.runAudit': 'Auditar Consistencia',
+  'audit.unify': 'Unificar',
+  'audit.clean': 'Cero conflictos de consistencia detectados entre archivos.',
+  'matrix.preview': 'Vista Previa',
+  'matrix.apply': 'Aplicar Matriz',
+  'matrix.addRule': 'Añadir Regla'
 };

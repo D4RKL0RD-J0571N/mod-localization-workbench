@@ -3,17 +3,21 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 using ModTranslator.Host.Desktop.Rpc;
 
 namespace ModTranslator.Host.Desktop;
 
 /// <summary>
-/// Matte-themed WebView2 host window dispatching JSON-RPC 2.0 calls and native file drops to the in-process .NET 9 engine.
+/// Matte-themed WebView2 host window dispatching JSON-RPC 2.0 calls, native file drops, and BroadcastChannel pop-out windows.
 /// </summary>
 public partial class MainWindow : Window
 {
     private readonly JsonRpcDispatcher _dispatcher;
+    private readonly List<Window> _popoutWindows = [];
+    private CoreWebView2Environment? _webViewEnv;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -26,26 +30,90 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
         PreviewDragOver += OnPreviewDragOver;
         Drop += OnFilesDrop;
-        Closed += (_, _) => _dispatcher.Dispose();
+        Closed += OnMainWindowClosed;
+    }
+
+    private void OnMainWindowClosed(object? sender, EventArgs e)
+    {
+        foreach (Window child in _popoutWindows.ToArray())
+        {
+            try { child.Close(); } catch { /* ignore already-closed child windows */ }
+        }
+
+        _popoutWindows.Clear();
+        _dispatcher.Dispose();
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
-        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        ApplyDarkTitleBar(this);
+    }
+
+    private static void ApplyDarkTitleBar(Window window)
+    {
+        IntPtr hwnd = new WindowInteropHelper(window).Handle;
         int dark = 1;
         _ = DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, AppPaths.WebViewUserData);
-        await WorkbenchWebView.EnsureCoreWebView2Async(env);
+        _webViewEnv = await CoreWebView2Environment.CreateAsync(null, AppPaths.WebViewUserData);
+        await WorkbenchWebView.EnsureCoreWebView2Async(_webViewEnv);
 
-        string wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
-        WorkbenchWebView.CoreWebView2.SetVirtualHostNameToFolderMapping("workbench.app", wwwroot, CoreWebView2HostResourceAccessKind.Allow);
+        ConfigureVirtualHost(WorkbenchWebView.CoreWebView2);
         WorkbenchWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
         WorkbenchWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+        WorkbenchWebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
         WorkbenchWebView.Source = new Uri("https://workbench.app/index.html");
+    }
+
+    internal static void ConfigureVirtualHost(CoreWebView2 core)
+    {
+        EmbeddedWebAssetProvider.Attach(core);
+    }
+
+    /// <summary>
+    /// Opens a lightweight pop-out child window sharing the same WebView2 environment and origin so BroadcastChannel sync works
+    /// without instantiating a second C# JsonRpcDispatcher (Audit #6).
+    /// </summary>
+    private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        if (_webViewEnv is null || !e.Uri.StartsWith("https://workbench.app/", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        e.Handled = true;
+        CoreWebView2Deferral deferral = e.GetDeferral();
+        _ = Dispatcher.InvokeAsync(async () =>
+        {
+            try
+            {
+                WebView2 childWebView = new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, 22, 24, 29) };
+                Window child = new()
+                {
+                    Title = "Mod Localization Workbench — Detached Panel",
+                    Width = 480,
+                    Height = 760,
+                    MinWidth = 340,
+                    MinHeight = 420,
+                    Background = new SolidColorBrush(Color.FromRgb(22, 24, 29)),
+                    Content = childWebView
+                };
+                child.SourceInitialized += (_, _) => ApplyDarkTitleBar(child);
+                child.Closed += (_, _) => _popoutWindows.Remove(child);
+                _popoutWindows.Add(child);
+                child.Show();
+
+                await childWebView.EnsureCoreWebView2Async(_webViewEnv);
+                ConfigureVirtualHost(childWebView.CoreWebView2);
+                childWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                e.NewWindow = childWebView.CoreWebView2;
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        });
     }
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)

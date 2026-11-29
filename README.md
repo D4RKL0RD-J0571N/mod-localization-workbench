@@ -65,9 +65,13 @@ flowchart TB
 
 ## Quickstart
 
-### Download (portable, no install)
+### Download (single-file portable, no install)
 
-Grab `ModLocalizationWorkbench-v<version>-win-x64-portable.zip` from the [Releases](../../releases) page, unzip anywhere, and run `ModTranslator.Host.Desktop.exe`. The .NET runtime is bundled; Windows 10/11 x64 with the WebView2 Runtime is all you need. See [Packaging & Releasing](docs/releasing.md).
+Download from the [Releases](../../releases) page:
+- **`ModLocalizationWorkbench-v<version>-win-x64-portable.zip`** *(Recommended)* — Clean portable folder containing a single `ModLocalizationWorkbench.exe` (GUI + CLI + MCP + embedded React UI + .NET 9 runtime) alongside clean community folders (`locales/`, `dictionaries/`, `configs/`, `rules/`, `workspace/`, `docs/`).
+- **`ModLocalizationWorkbench-v<version>-win-x64-standalone.exe`** — Pure single-file executable requiring zero extra files to run.
+
+Windows 10/11 x64 with the Microsoft Edge WebView2 Runtime (preinstalled on current Windows) is all you need. See [Packaging & Releasing](docs/releasing.md) and [Suite v2 Architecture](docs/architecture-suite-v2.md).
 
 ### Build from source
 

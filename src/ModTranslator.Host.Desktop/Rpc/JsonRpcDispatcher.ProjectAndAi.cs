@@ -68,18 +68,18 @@ public sealed partial class JsonRpcDispatcher
         return new { branchSlug = slug, project = store.GetProjectSummary() };
     }
 
-    private object PickAndImportContainer(JsonElement p)
+    private async Task<object> PickAndImportContainerAsync(JsonElement p)
     {
         LocProjStore store = RequireStore();
         string branchSlug = GetString(p, "branchSlug");
         ProjectSummaryDto proj = store.GetProjectSummary();
         long branchId = proj.Branches.First(b => b.BranchSlug == branchSlug).BranchId;
 
-        string? filePath = RunFileDialog(false, "Bethesda & Localization Files (*.esp;*.esm;*.esl;*.pex;*.txt)|*.esp;*.esm;*.esl;*.pex;*.txt");
+        string? filePath = RunFileDialog(false, "Localization & Mod Files (*.esp;*.esm;*.esl;*.pex;*.txt;*.xml;*.json)|*.esp;*.esm;*.esl;*.pex;*.txt;*.xml;*.json");
         if (string.IsNullOrEmpty(filePath))
             return new { cancelled = true, project = proj };
 
-        (int added, int unchanged, int modified, int removed) diff = ImportContainerFile(store, branchId, filePath);
+        (int added, int unchanged, int modified, int removed) diff = await ImportExtendedOrBethesdaFileAsync(store, branchId, filePath);
         return new { cancelled = false, fileName = Path.GetFileName(filePath), diff.added, diff.unchanged, diff.modified, diff.removed, project = store.GetProjectSummary() };
     }
 
@@ -160,9 +160,15 @@ public sealed partial class JsonRpcDispatcher
     {
         string dbPath = _store?.DatabasePath ?? "<path-to-workspace.locproj>";
         string baseDir = AppContext.BaseDirectory;
-        string cliExe = File.Exists(Path.Combine(baseDir, "ModTranslator.Cli.exe"))
-            ? Path.Combine(baseDir, "ModTranslator.Cli.exe")
-            : "ModTranslator.Cli";
+        string? selfExe = Environment.ProcessPath;
+        string cliExe = !string.IsNullOrWhiteSpace(selfExe) && File.Exists(selfExe) &&
+                        Path.GetFileName(selfExe).StartsWith("ModLocalizationWorkbench", StringComparison.OrdinalIgnoreCase)
+            ? selfExe
+            : File.Exists(Path.Combine(baseDir, "ModLocalizationWorkbench.exe"))
+                ? Path.Combine(baseDir, "ModLocalizationWorkbench.exe")
+                : File.Exists(Path.Combine(baseDir, "ModTranslator.Cli.exe"))
+                    ? Path.Combine(baseDir, "ModTranslator.Cli.exe")
+                    : "ModLocalizationWorkbench.exe";
 
         var mcpConfig = new
         {

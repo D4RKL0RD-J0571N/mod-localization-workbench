@@ -291,6 +291,7 @@ export interface TranslationUnitRowDto {
   reviewerComment: string;
   containerPath: string;
   updatedAtUtc: string;
+  rereadingText?: string;
 }
 
 export interface UnitQueryFilter {
@@ -425,4 +426,72 @@ export interface ContextMenuState {
   y: number;
   selectedText: string;
   unit?: TranslationUnitRowDto;
+}
+
+export type PerspectiveId = 'fast-translation' | 'review-qa' | 'multi-mod' | 'consistency-rules';
+
+export interface ConsistencyVariantDto {
+  targetText: string;
+  occurrenceCount: number;
+  unitIds: number[];
+  containers: string[];
+  isOfficialBase?: boolean;
+}
+
+export interface ConsistencyConflictDto {
+  conflictKey: string;
+  kind: 'formKeyDivergence' | 'sourceTextDivergence' | 'officialDictionaryDivergence';
+  domain: SemanticDomain;
+  formKey: string;
+  sourceText: string;
+  allUnitIds: number[];
+  variants: ConsistencyVariantDto[];
+}
+
+export interface ConsistencyAuditReport {
+  branchSlug: string;
+  totalEvaluatedUnits: number;
+  formKeyConflictCount: number;
+  sourceTextConflictCount: number;
+  officialDivergenceCount: number;
+  conflicts: ConsistencyConflictDto[];
+}
+
+export interface ReplacementMatrixRule {
+  name: string;
+  enabled: boolean;
+  pattern: string;
+  replacement: string;
+  isRegex: boolean;
+  caseSensitive: boolean;
+  domainFilter: string;
+}
+
+export interface ReplacementMatrixPreset {
+  presetId: string;
+  displayName: string;
+  description: string;
+  author: string;
+  rules: ReplacementMatrixRule[];
+}
+
+export interface ReplacementMatrixResult {
+  evaluatedUnits: number;
+  modifiedCount: number;
+  skippedProtectedCount: number;
+  dryRun: boolean;
+  previews: Array<{
+    unitId: number;
+    formKey: string;
+    edid: string;
+    beforeText: string;
+    afterText: string;
+    matchedRuleNames: string[];
+  }>;
+}
+
+export interface BsaEntryDto {
+  virtualPath: string;
+  extension: string;
+  importable: boolean;
 }

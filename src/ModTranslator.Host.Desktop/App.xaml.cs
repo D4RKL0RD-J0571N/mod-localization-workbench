@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using ModTranslator.Domain.Models;
 using ModTranslator.Host.Desktop.Rpc;
@@ -7,13 +8,31 @@ using ModTranslator.Persistence.Sqlite;
 namespace ModTranslator.Host.Desktop;
 
 /// <summary>
-/// WPF application entry point supporting interactive WebView2 launch and headless <c>--smoke-check</c> verification.
+/// Unified entry point supporting interactive WebView2 desktop launch, headless <c>--smoke-check</c>,
+/// and embedded CLI/MCP commands (<c>version</c>, <c>inspect</c>, <c>bootstrap</c>, <c>export-package</c>, <c>mcp-serve</c>, ...).
 /// </summary>
 public partial class App : Application
 {
+    private const int AttachParentProcess = -1;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AttachConsole(int dwProcessId);
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.Length > 0 && ModTranslator.Cli.Program.IsCliCommand(e.Args[0]))
+        {
+            if (!Console.IsOutputRedirected && !Console.IsInputRedirected)
+                _ = AttachConsole(AttachParentProcess);
+
+            int exitCode = ModTranslator.Cli.Program.RunCli(e.Args);
+            Console.Out.Flush();
+            Console.Error.Flush();
+            Environment.Exit(exitCode);
+            return;
+        }
+
         if (e.Args.Contains("--smoke-check", StringComparer.OrdinalIgnoreCase))
         {
             await RunHeadlessSmokeCheckAsync(e.Args);
@@ -33,16 +52,15 @@ public partial class App : Application
     private static bool IsPluginSourceFile(string path)
     {
         string ext = Path.GetExtension(path).ToLowerInvariant();
-        return ext is ".esp" or ".esm" or ".esl" or ".pex" or ".txt";
+        return ext is ".esp" or ".esm" or ".esl" or ".pex" or ".txt" or ".xml" or ".json";
     }
 
     private async Task RunHeadlessSmokeCheckAsync(string[] args)
     {
         try
         {
-            string wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html");
-            if (!File.Exists(wwwroot))
-                throw new FileNotFoundException("Missing built React UI bundle at wwwroot/index.html", wwwroot);
+            if (!EmbeddedWebAssetProvider.HasIndexHtml())
+                throw new FileNotFoundException("Missing built React UI bundle (neither disk wwwroot/index.html nor embedded resource found).");
 
             string? dbPath = args.FirstOrDefault(a => a.EndsWith(".locproj", StringComparison.OrdinalIgnoreCase) && File.Exists(a))
                              ?? DiscoverDefaultLocProj();

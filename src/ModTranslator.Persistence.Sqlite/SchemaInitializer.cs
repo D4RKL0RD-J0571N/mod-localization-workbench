@@ -93,7 +93,9 @@ public static class SchemaInitializer
     private static void MigrateSchemaIfNeeded(SqliteConnection conn)
     {
         EnsureColumnExists(conn, "source_containers", "source_file_path", "TEXT");
+        EnsureColumnExists(conn, "translation_units", "rereading_text", "TEXT NOT NULL DEFAULT ''");
         MigrateAiBatchJobsIfNeeded(conn);
+        MigrateSourceContainersIfNeeded(conn);
     }
 
     private static void EnsureColumnExists(SqliteConnection conn, string tableName, string columnName, string columnDef)
@@ -142,6 +144,40 @@ public static class SchemaInitializer
             INSERT INTO ai_batch_jobs_v2 SELECT * FROM ai_batch_jobs;
             DROP TABLE ai_batch_jobs;
             ALTER TABLE ai_batch_jobs_v2 RENAME TO ai_batch_jobs;
+            """, tx);
+        tx.Commit();
+        ExecuteSql(conn, "PRAGMA foreign_keys = ON;");
+    }
+
+    private static void MigrateSourceContainersIfNeeded(SqliteConnection conn)
+    {
+        using SqliteCommand check = conn.CreateCommand();
+        check.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'source_containers';";
+        string? existingSql = check.ExecuteScalar() as string;
+        if (string.IsNullOrEmpty(existingSql) || existingSql.Contains("'FOMOD_XML'", StringComparison.Ordinal))
+            return;
+
+        ExecuteSql(conn, "PRAGMA foreign_keys = OFF;");
+        using SqliteTransaction tx = conn.BeginTransaction();
+        ExecuteSql(conn, """
+            CREATE TABLE source_containers_v2 (
+                container_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                branch_id           INTEGER NOT NULL REFERENCES project_branches(branch_id) ON DELETE CASCADE,
+                relative_path       TEXT NOT NULL,
+                container_kind      TEXT NOT NULL
+                                    CHECK (container_kind IN ('ESP', 'ESM', 'ESL', 'STRINGS', 'PEX', 'SKYUI_TXT', 'MCM_JSON', 'FOMOD_XML', 'DSD_JSON', 'GENERIC_JSON', 'GENERIC_XML', 'ASSET_DDS', 'ASSET_PNG')),
+                byte_size           INTEGER NOT NULL,
+                sha256_hex          TEXT NOT NULL,
+                tes4_flags          INTEGER,
+                masters_json        TEXT NOT NULL DEFAULT '[]',
+                source_file_path    TEXT,
+                imported_at_utc     TEXT NOT NULL,
+                UNIQUE (branch_id, relative_path)
+            );
+            INSERT INTO source_containers_v2 (container_id, branch_id, relative_path, container_kind, byte_size, sha256_hex, tes4_flags, masters_json, source_file_path, imported_at_utc)
+            SELECT container_id, branch_id, relative_path, container_kind, byte_size, sha256_hex, tes4_flags, masters_json, source_file_path, imported_at_utc FROM source_containers;
+            DROP TABLE source_containers;
+            ALTER TABLE source_containers_v2 RENAME TO source_containers;
             """, tx);
         tx.Commit();
         ExecuteSql(conn, "PRAGMA foreign_keys = ON;");
@@ -199,7 +235,7 @@ public static class SchemaInitializer
             branch_id           INTEGER NOT NULL REFERENCES project_branches(branch_id) ON DELETE CASCADE,
             relative_path       TEXT NOT NULL,
             container_kind      TEXT NOT NULL
-                                CHECK (container_kind IN ('ESP', 'ESM', 'ESL', 'STRINGS', 'PEX', 'SKYUI_TXT', 'MCM_JSON', 'ASSET_DDS', 'ASSET_PNG')),
+                                CHECK (container_kind IN ('ESP', 'ESM', 'ESL', 'STRINGS', 'PEX', 'SKYUI_TXT', 'MCM_JSON', 'FOMOD_XML', 'DSD_JSON', 'GENERIC_JSON', 'GENERIC_XML', 'ASSET_DDS', 'ASSET_PNG')),
             byte_size           INTEGER NOT NULL,
             sha256_hex          TEXT NOT NULL,
             tes4_flags          INTEGER,
@@ -270,6 +306,7 @@ public static class SchemaInitializer
             fuz_duration_ms     INTEGER,
             reviewer_comment    TEXT NOT NULL DEFAULT '',
             updated_at_utc      TEXT NOT NULL,
+            rereading_text      TEXT NOT NULL DEFAULT '',
             UNIQUE (branch_id, stable_unit_key)
         );
 

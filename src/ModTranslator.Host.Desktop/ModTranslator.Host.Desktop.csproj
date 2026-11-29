@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <AssemblyName>ModLocalizationWorkbench</AssemblyName>
     <TargetFramework>net9.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -20,14 +21,16 @@
     <ProjectReference Include="..\ModTranslator.Formats.Exchange\ModTranslator.Formats.Exchange.csproj" />
     <ProjectReference Include="..\ModTranslator.Persistence.Sqlite\ModTranslator.Persistence.Sqlite.csproj" />
     <ProjectReference Include="..\ModTranslator.AiGateway\ModTranslator.AiGateway.csproj" />
+    <ProjectReference Include="..\ModTranslator.Cli\ModTranslator.Cli.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="..\..\configs\*.json">
       <Link>configs\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
     </Content>
-    <Content Include="wwwroot\**\*">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
+    <EmbeddedResource Include="wwwroot\**\*">
+      <LogicalName>wwwroot/$([System.String]::Copy('%(RecursiveDir)%(Filename)%(Extension)').Replace('\', '/'))</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 </Project>

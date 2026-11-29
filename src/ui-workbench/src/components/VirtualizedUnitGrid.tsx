@@ -14,6 +14,9 @@ interface VirtualizedUnitGridProps {
   totalMatched: number;
   activeFilterCount: number;
   sourceLocaleCode: string;
+  containers?: string[];
+  selectedContainer?: string;
+  onSelectContainer?: (container: string) => void;
   rowHeightPx: number;
   defaultShowQuickFilters: boolean;
   selectedUnitId?: number;
@@ -116,6 +119,29 @@ export function VirtualizedUnitGrid(props: VirtualizedUnitGridProps) {
         onPropagateSameSource={() => void props.onPropagateSameSource()} onCopyRowsTsv={() => void props.onCopyRowsTsv(activeUnit)}
         onPasteTsv={() => void props.onPasteTsv()} onResetColumns={resetColumns} onPageChange={props.onPageChange} onPageSizeChange={props.onPageSizeChange}
       />
+
+      {props.containers && props.containers.length > 1 && props.onSelectContainer && (
+        <div className="multimod-tab-strip" data-testid="multimod-tab-strip">
+          <button
+            type="button"
+            className={`multimod-tab ${!props.selectedContainer ? 'active' : ''}`}
+            onClick={() => props.onSelectContainer?.('')}
+          >
+            {t('multimod.allMods')} ({props.containers.length})
+          </button>
+          {props.containers.map((c) => (
+            <button
+              key={c}
+              type="button"
+              className={`multimod-tab mono ${props.selectedContainer === c ? 'active' : ''}`}
+              onClick={() => props.onSelectContainer?.(c)}
+              title={c}
+            >
+              {c.split(/[\\/]/).pop()}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div ref={scrollRef} className="grid-scroll-viewport">
         <div style={{ minWidth: minTableWidth, display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
