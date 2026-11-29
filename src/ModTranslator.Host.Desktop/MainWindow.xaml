@@ -9,6 +9,7 @@
         MinWidth="1180"
         MinHeight="720"
         Background="#16181D"
+        AllowDrop="True"
         WindowStartupLocation="CenterScreen">
     <Grid Background="#16181D">
         <wv2:WebView2 x:Name="WorkbenchWebView" DefaultBackgroundColor="#16181D" />

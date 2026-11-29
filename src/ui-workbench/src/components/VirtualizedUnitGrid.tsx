@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
+import { FilePlus2, RotateCcw, SearchX } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useGridColumns } from '../hooks/useGridColumns';
 import { useSpreadsheetGridInteraction } from '../hooks/useSpreadsheetGridInteraction';
@@ -10,6 +11,8 @@ import { UnitGridRow } from './UnitGridRow';
 interface VirtualizedUnitGridProps {
   rows: TranslationUnitRowDto[];
   totalMatched: number;
+  activeFilterCount: number;
+  sourceLocaleCode: string;
   selectedUnitId?: number;
   selectedIds: Set<number>;
   inlineEditTrigger?: { unitId: number; nonce: number } | null;
@@ -37,6 +40,8 @@ interface VirtualizedUnitGridProps {
   onSelectRange: (unitIds: number[], additive: boolean) => void;
   onToggleCheckPage: () => void;
   onClearSelection: () => void;
+  onResetFilters: () => void;
+  onQuickImportFile: () => void;
   onOpenDataOps: () => void;
   onInlineSave: (unit: TranslationUnitRowDto, targetText: string, approve: boolean) => Promise<void>;
   onCopySourceApprove: (units: TranslationUnitRowDto[]) => Promise<void>;
@@ -50,10 +55,10 @@ interface VirtualizedUnitGridProps {
   onPageSizeChange: (size: number) => void;
 }
 
-/** Virtualized spreadsheet grid with resizable columns, quick filters, range select, inline edit, and clipboard shortcuts. */
+/** Virtualized spreadsheet grid with safe horizontal scrolling, resizable columns, inline editing, and actionable empty states. */
 export function VirtualizedUnitGrid(props: VirtualizedUnitGridProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { gridTemplateColumns, startResize, resetColumns } = useGridColumns();
+  const { gridTemplateColumns, minTableWidth, startResize, resetColumns } = useGridColumns();
   const [showQuickFilters, setShowQuickFilters] = useState(false);
 
   const virtualizer = useVirtualizer({
@@ -86,7 +91,7 @@ export function VirtualizedUnitGrid(props: VirtualizedUnitGridProps) {
   const activeUnit = props.rows.find((r) => r.unitId === props.selectedUnitId);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} tabIndex={0} onKeyDown={interaction.handleKeyDown}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }} tabIndex={0} onKeyDown={interaction.handleKeyDown}>
       <GridCommandToolbar
         totalMatched={props.totalMatched} selectedCount={props.selectedIds.size} searchQuery={props.searchQuery}
         searchMode={props.searchMode} searchScope={props.searchScope} caseSensitive={props.caseSensitive}
@@ -99,33 +104,60 @@ export function VirtualizedUnitGrid(props: VirtualizedUnitGridProps) {
         onPropagateSameSource={() => void props.onPropagateSameSource()} onCopyRowsTsv={() => void props.onCopyRowsTsv(activeUnit)}
         onPasteTsv={() => void props.onPasteTsv()} onResetColumns={resetColumns} onPageChange={props.onPageChange} onPageSizeChange={props.onPageSizeChange}
       />
-      <GridColumnHeaders
-        gridTemplateColumns={gridTemplateColumns} allPageChecked={allPageChecked} sortField={props.sortField} sortDirection={props.sortDirection}
-        onToggleCheckPage={props.onToggleCheckPage} onToggleSort={props.onToggleSort} onStartResize={startResize}
-      />
-      {showQuickFilters && (
-        <GridQuickFilterRow
-          gridTemplateColumns={gridTemplateColumns} identityFilter={props.identityFilter} recordFilter={props.recordFilter}
-          sourceFilter={props.sourceFilter} targetFilter={props.targetFilter} onChange={props.onColumnFilterChange}
-        />
-      )}
-      <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
-        <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
-          {virtualizer.getVirtualItems().map((vRow) => {
-            const row = props.rows[vRow.index];
-            return (
-              <UnitGridRow
-                key={row.unitId} row={row} rowIndex={vRow.index} rowNumber={props.pageOffset + vRow.index + 1}
-                top={vRow.start} size={vRow.size} gridTemplateColumns={gridTemplateColumns}
-                isCurrent={row.unitId === props.selectedUnitId} isChecked={props.selectedIds.has(row.unitId)}
-                isEditing={interaction.editingUnitId === row.unitId} editDraft={interaction.editDraft}
-                onChangeDraft={interaction.setEditDraft} onCommitEdit={(app, delta, next) => void interaction.commitInlineEdit(app, delta, next)}
-                onCancelEdit={() => interaction.setEditingUnitId(null)} onStartEdit={interaction.startInlineEdit}
-                onRowClick={interaction.handleRowClick} onToggleCheck={props.onToggleCheck}
-                onQuickCopySource={(r) => void props.onCopySourceApprove([r])} onContextMenu={props.onRowContextMenu}
+
+      <div ref={scrollRef} className="grid-scroll-viewport">
+        <div style={{ minWidth: minTableWidth, display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
+          <div className="grid-sticky-head">
+            <GridColumnHeaders
+              gridTemplateColumns={gridTemplateColumns} allPageChecked={allPageChecked} sortField={props.sortField} sortDirection={props.sortDirection}
+              onToggleCheckPage={props.onToggleCheckPage} onToggleSort={props.onToggleSort} onStartResize={startResize}
+            />
+            {showQuickFilters && (
+              <GridQuickFilterRow
+                gridTemplateColumns={gridTemplateColumns} identityFilter={props.identityFilter} recordFilter={props.recordFilter}
+                sourceFilter={props.sourceFilter} targetFilter={props.targetFilter} onChange={props.onColumnFilterChange}
               />
-            );
-          })}
+            )}
+          </div>
+
+          {props.rows.length === 0 ? (
+            <div className="grid-empty-state">
+              {props.activeFilterCount > 0 ? (
+                <>
+                  <SearchX size={24} color="var(--text-muted)" />
+                  <strong>No strings match your active search or filters</strong>
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Try broadening your search scope or clearing active filters.</span>
+                  <button type="button" className="btn btn-primary" onClick={props.onResetFilters}><RotateCcw size={13} /> Reset Filters ({props.activeFilterCount})</button>
+                </>
+              ) : (
+                <>
+                  <FilePlus2 size={24} color="var(--text-muted)" />
+                  <strong>No source files imported into this branch yet</strong>
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Import a Bethesda plugin (.esp, .esm, .esl), compiled Papyrus script (.pex), or SkyUI .txt file.</span>
+                  <button type="button" className="btn btn-primary" onClick={props.onQuickImportFile}><FilePlus2 size={13} /> Import Plugin / Script</button>
+                </>
+              )}
+            </div>
+          ) : (
+            <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+              {virtualizer.getVirtualItems().map((vRow) => {
+                const row = props.rows[vRow.index];
+                return (
+                  <UnitGridRow
+                    key={row.unitId} row={row} rowIndex={vRow.index} rowNumber={props.pageOffset + vRow.index + 1}
+                    sourceLocaleCode={props.sourceLocaleCode}
+                    top={vRow.start} size={vRow.size} gridTemplateColumns={gridTemplateColumns}
+                    isCurrent={row.unitId === props.selectedUnitId} isChecked={props.selectedIds.has(row.unitId)}
+                    isEditing={interaction.editingUnitId === row.unitId} editDraft={interaction.editDraft}
+                    onChangeDraft={interaction.setEditDraft} onCommitEdit={(app, delta, next) => void interaction.commitInlineEdit(app, delta, next)}
+                    onCancelEdit={() => interaction.setEditingUnitId(null)} onStartEdit={interaction.startInlineEdit}
+                    onRowClick={interaction.handleRowClick} onToggleCheck={props.onToggleCheck}
+                    onQuickCopySource={(r) => void props.onCopySourceApprove([r])} onContextMenu={props.onRowContextMenu}
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
@@ -8,7 +9,7 @@ using ModTranslator.Host.Desktop.Rpc;
 namespace ModTranslator.Host.Desktop;
 
 /// <summary>
-/// Matte-themed WebView2 host window dispatching JSON-RPC 2.0 calls to the in-process .NET 9 engine.
+/// Matte-themed WebView2 host window dispatching JSON-RPC 2.0 calls and native file drops to the in-process .NET 9 engine.
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -17,12 +18,14 @@ public partial class MainWindow : Window
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
-    public MainWindow(string? initialLocProjPath)
+    public MainWindow(string? initialLocProjPath, string? pendingPluginPath = null)
     {
         InitializeComponent();
-        _dispatcher = new JsonRpcDispatcher(initialLocProjPath, EmitNotification);
+        _dispatcher = new JsonRpcDispatcher(initialLocProjPath, EmitNotification, pendingPluginPath);
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
+        PreviewDragOver += OnPreviewDragOver;
+        Drop += OnFilesDrop;
         Closed += (_, _) => _dispatcher.Dispose();
     }
 
@@ -58,5 +61,25 @@ public partial class MainWindow : Window
     private void EmitNotification(string json)
     {
         _ = Dispatcher.InvokeAsync(() => WorkbenchWebView.CoreWebView2?.PostWebMessageAsJson(json));
+    }
+
+    private void OnPreviewDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnFilesDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+            return;
+
+        string[]? files = e.Data.GetData(DataFormats.FileDrop) as string[];
+        if (files is null || files.Length == 0)
+            return;
+
+        string payload = JsonSerializer.Serialize(new { jsonrpc = "2.0", method = "host.filesDropped", @params = new { paths = files } });
+        EmitNotification(payload);
+        e.Handled = true;
     }
 }

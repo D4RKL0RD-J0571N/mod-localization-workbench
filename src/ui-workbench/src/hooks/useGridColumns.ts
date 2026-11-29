@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
-const STORAGE_KEY = 'mt_grid_col_widths_v1';
+const STORAGE_KEY = 'mt_grid_col_widths_v2';
 
-/** Default pixel widths for [Check, #, State, Diff, Identity, Rec:Sub, Source, Target, QA]. */
-export const DEFAULT_COL_WIDTHS: number[] = [28, 46, 90, 76, 150, 82, 320, 320, 58];
-const MIN_WIDTHS: number[] = [26, 38, 70, 62, 95, 68, 140, 140, 48];
+/** Default pixel widths for [Check, #, State, Diff, Identity, Rec:Sub, Source, Target, QA] (fits <= 940px). */
+export const DEFAULT_COL_WIDTHS: number[] = [28, 38, 82, 70, 128, 72, 220, 220, 52];
+const MIN_WIDTHS: number[] = [26, 34, 68, 58, 90, 62, 130, 130, 46];
 
 function loadSavedWidths(): number[] {
   try {
@@ -19,7 +19,7 @@ function loadSavedWidths(): number[] {
   return DEFAULT_COL_WIDTHS;
 }
 
-/** Manages resizable spreadsheet column widths with localStorage persistence. */
+/** Manages resizable spreadsheet column widths with localStorage persistence and safe horizontal bounds. */
 export function useGridColumns() {
   const [widths, setWidths] = useState<number[]>(loadSavedWidths);
 
@@ -47,6 +47,7 @@ export function useGridColumns() {
   const gridTemplateColumns = widths
     .map((w, idx) => (idx === 6 || idx === 7 ? `minmax(${w}px, 1fr)` : `${w}px`))
     .join(' ');
+  const minTableWidth = widths.reduce((sum, w) => sum + w, 0) + 20;
 
-  return { widths, gridTemplateColumns, startResize, resetColumns: () => setWidths(DEFAULT_COL_WIDTHS) };
+  return { widths, gridTemplateColumns, minTableWidth, startResize, resetColumns: () => setWidths(DEFAULT_COL_WIDTHS) };
 }

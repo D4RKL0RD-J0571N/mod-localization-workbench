@@ -1,0 +1,311 @@
+"""Automated Playwright (Edge/Chromium) UX, layout, and workflow verification suite for ui-workbench.
+
+Usage:
+    python scripts/verify-ui-playwright.py --url http://localhost:5179 [--screenshots-dir path/to/out]
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+MOCK_BRIDGE_JS = r"""
+(() => {
+  let hasProject = window.__TEST_INITIAL_MODE === 'loaded';
+  const listeners = new Set();
+  const sampleRows = [
+    {
+      unitId: 101, stableUnitKey: 'SampleMod.esp:000D62|INFO|NAM1|0', formKey: 'SampleMod.esp:000D62',
+      recordSig: 'INFO', edid: 'SM_IntroGreet01', subrecordSig: 'NAM1', subrecordIndex: 0,
+      stringTableKind: 'none', pexSafetyTier: 'na',
+      sourceText: 'Follow me, <Alias=Player>. The mountain pass is not safe after dusk.',
+      targetText: '', hitlState: 'untranslated', diffStatus: 'base', previousSourceText: null,
+      qaSeverity: 'ok', qaReportJson: '[]', fuzDurationMs: 4200, reviewerComment: '', containerPath: 'SampleMod.esp', updatedAtUtc: ''
+    },
+    {
+      unitId: 102, stableUnitKey: 'SampleMod.esp:000D65|BOOK|DESC|0', formKey: 'SampleMod.esp:000D65',
+      recordSig: 'BOOK', edid: 'SM_Journal_01', subrecordSig: 'DESC', subrecordIndex: 0,
+      stringTableKind: 'none', pexSafetyTier: 'na',
+      sourceText: '<font face="$HandwrittenFont">Day 4: Camped near <Global=GameDay> Watch.</font>',
+      targetText: 'Día 4: Acampamos cerca de la atalaya.', hitlState: 'needsReview', diffStatus: 'sourceModified',
+      previousSourceText: '<font face="$HandwrittenFont">Day 3: Camped near Watch.</font>',
+      qaSeverity: 'error', qaReportJson: JSON.stringify([
+        { ruleCode: 'QA_TAG_PARITY', severity: 'ERROR', message: 'Missing required engine token: <Global=GameDay>' }
+      ]), fuzDurationMs: null, reviewerComment: 'Check font tag', containerPath: 'SampleMod.esp', updatedAtUtc: ''
+    },
+    {
+      unitId: 103, stableUnitKey: 'SampleMod.esp:001204|SPEL|FULL|0', formKey: 'SampleMod.esp:001204',
+      recordSig: 'SPEL', edid: 'SM_WardAura', subrecordSig: 'FULL', subrecordIndex: 0,
+      stringTableKind: 'none', pexSafetyTier: 'na',
+      sourceText: 'Sanctuary Ward (+<25%> Armor)',
+      targetText: 'Custodia del santuario (+<25%> Armadura)', hitlState: 'approved', diffStatus: 'unchanged',
+      previousSourceText: null, qaSeverity: 'ok', qaReportJson: '[]', fuzDurationMs: null, reviewerComment: '', containerPath: 'SampleMod.esp', updatedAtUtc: ''
+    },
+    {
+      unitId: 104, stableUnitKey: 'PEX|SM_MCM.pex|14', formKey: 'PEX:SM_MCM.pex',
+      recordSig: 'PEX_', edid: 'SM_MCM.psc', subrecordSig: 'STR', subrecordIndex: 14,
+      stringTableKind: 'pex', pexSafetyTier: 'tier1UiSafe',
+      sourceText: 'Enable Follower Commentary ({0}%)',
+      targetText: '', hitlState: 'mtSuggested', diffStatus: 'added', previousSourceText: null,
+      qaSeverity: 'warn', qaReportJson: JSON.stringify([
+        { ruleCode: 'QA_SUBTITLE_CPS', severity: 'WARN', message: 'Text length exceeds recommended UI width.' }
+      ]), fuzDurationMs: null, reviewerComment: '', containerPath: 'scripts\\SM_MCM.pex', updatedAtUtc: ''
+    },
+    {
+      unitId: 105, stableUnitKey: 'PEX|SM_MCM.pex|41', formKey: 'PEX:SM_MCM.pex',
+      recordSig: 'PEX_', edid: 'SM_MCM.psc', subrecordSig: 'STR', subrecordIndex: 41,
+      stringTableKind: 'pex', pexSafetyTier: 'tier3StructuralLocked',
+      sourceText: 'OnConfigInit', targetText: 'OnConfigInit', hitlState: 'locked', diffStatus: 'unchanged',
+      previousSourceText: null, qaSeverity: 'ok', qaReportJson: '[]', fuzDurationMs: null, reviewerComment: '', containerPath: 'scripts\\SM_MCM.pex', updatedAtUtc: ''
+    }
+  ];
+
+  let assets = [
+    { assetTaskId: 1, relativeAssetPath: 'textures\\sample\\notice_01.dds', assetKind: 'DDS_TEXTURE', sourceSha256: 'abc', transcribedSourceText: 'REWARD: 500 Gold', approvedTargetText: 'RECOMPENSA: 500 de oro', qaStatus: 'TEXT_APPROVED', fomodGroupKey: 'Posters', notes: 'Serif wood sign' }
+  ];
+
+  const recentProjects = [
+    { path: 'workspace/sample-quest.locproj', name: 'Sample Quest Mod', sourceLocale: 'en', targetLocale: 'es', lastOpenedUtc: '2026-11-29T12:00:00Z' }
+  ];
+
+  const sampleProject = {
+    projectId: 'sample-quest-es', name: 'Sample Quest Mod — Spanish', gameId: 'skyrimse',
+    sourceLocale: 'en', targetLocale: 'es',
+    branches: [
+      { branchId: 1, branchSlug: 'v2.0', displayName: 'v2.0', upstreamVersion: '2.0', isPrimary: true, totalUnits: 5, translatedUnits: 3, approvedUnits: 2, containers: ['SampleMod.esp', 'scripts\\SM_MCM.pex'] },
+      { branchId: 2, branchSlug: 'v1.5', displayName: 'v1.5', upstreamVersion: '1.5', isPrimary: false, totalUnits: 4, translatedUnits: 2, approvedUnits: 1, containers: ['SampleMod.esp'] }
+    ]
+  };
+
+  function respond(id, result, error) {
+    const payload = error ? { jsonrpc: '2.0', id, error: { code: -32000, message: error } } : { jsonrpc: '2.0', id, result };
+    setTimeout(() => listeners.forEach((fn) => fn({ data: payload })), 8);
+  }
+
+  window.__emitHostDrop = (paths) => {
+    listeners.forEach((fn) => fn({ data: { jsonrpc: '2.0', method: 'host.filesDropped', params: { paths } } }));
+  };
+
+  window.chrome = {
+    webview: {
+      addEventListener: (type, fn) => { if (type === 'message') listeners.add(fn); },
+      postMessage: (msg) => {
+        const { id, method, params } = msg;
+        if (method === 'app.getInitialState') {
+          if (!hasProject) return respond(id, { hasProject: false, recentProjects });
+          return respond(id, { hasProject: true, databasePath: 'workspace/sample-quest.locproj', project: sampleProject, glossary: [], recentProjects });
+        }
+        if (method === 'project.pickFile') {
+          return respond(id, { cancelled: false, path: 'mods/SampleMod.esp', fileName: 'SampleMod.esp', suggestedLocProjPath: 'workspace/SampleMod.locproj' });
+        }
+        if (method === 'project.suggestLocProjPath') {
+          return respond(id, { suggestedLocProjPath: 'workspace/SampleMod.locproj' });
+        }
+        if (method === 'project.quickStartFromPlugin') {
+          hasProject = true;
+          return respond(id, {
+            state: { hasProject: true, databasePath: 'workspace/SampleMod.locproj', project: { ...sampleProject, name: params.projectName || 'SampleMod', sourceLocale: params.sourceLocale, targetLocale: params.targetLocale }, glossary: [], recentProjects },
+            added: 5, hydrated: 0, checkedCount: 5, errors: 1, warnings: 1
+          });
+        }
+        if (method === 'project.openPath') {
+          hasProject = true;
+          return respond(id, { hasProject: true, databasePath: params.path, project: sampleProject, glossary: [], recentProjects });
+        }
+        if (!hasProject && !['ai.detectConnections', 'ai.getMcpServerSnippet', 'project.pickAndOpen', 'project.createAndOpen'].includes(method)) {
+          return respond(id, null, 'No .locproj project is currently open.');
+        }
+        if (method === 'units.queryPage') {
+          const q = (params?.searchQuery || '').toLowerCase();
+          const rows = q ? sampleRows.filter((r) => r.sourceText.toLowerCase().includes(q) || r.targetText.toLowerCase().includes(q)) : sampleRows;
+          return respond(id, {
+            totalMatched: rows.length, rows,
+            stateCounts: { UNTRANSLATED: 1, MT_SUGGESTED: 1, NEEDS_REVIEW: 1, APPROVED: 1, LOCKED: 1 },
+            diffCounts: { BASE: 1, SOURCE_MODIFIED: 1, ADDED: 1, UNCHANGED: 2 },
+            qaCounts: { OK: 3, WARN: 1, ERROR: 1 },
+            recordCounts: { INFO: 1, BOOK: 1, SPEL: 1, PEX_: 2 }
+          });
+        }
+        if (method === 'units.getContextInspector') {
+          const u = sampleRows.find((r) => r.unitId === params.unitId) || sampleRows[0];
+          return respond(id, {
+            unit: u,
+            speaker: u.recordSig === 'INFO' ? { formKey: 'SampleMod.esp:000A10', edid: 'SM_Elara', displayName: 'Elara', gender: 'Female', race: 'Nord', voiceType: 'FemaleYoungEager' } : null,
+            quest: u.recordSig === 'INFO' ? { formKey: 'SampleMod.esp:000A01', edid: 'SM_MainQuest', displayName: 'Mountain Crossing' } : null,
+            topicTitle: u.recordSig === 'INFO' ? 'Let us move.' : null,
+            callSiteNote: u.recordSig === 'PEX_' ? 'AddToggleOptionST(0)' : null,
+            dialogueThread: [], tmMatches: [], glossaryHits: [], aiCandidates: [], revisions: []
+          });
+        }
+        if (method === 'ai.detectConnections') {
+          return respond(id, [{ id: 'ollama', label: 'Ollama CLI', providerKind: 'cliAgent', endpointOrCommand: 'ollama', argsTemplate: 'run {model}', isOnline: true, hasEnvApiKey: false, latencyMs: 10, availableModels: ['qwen2.5:14b'], notes: 'Ready' }]);
+        }
+        if (method === 'ai.getMcpServerSnippet') return respond(id, { databasePath: 'workspace/sample-quest.locproj', configJson: '{}' });
+        if (method === 'assets.list') return respond(id, assets);
+        if (method === 'assets.create') {
+          assets = [...assets, { assetTaskId: assets.length + 1, relativeAssetPath: params.relativeAssetPath, assetKind: 'DDS_TEXTURE', sourceSha256: '', transcribedSourceText: params.transcribedSourceText, approvedTargetText: params.approvedTargetText, qaStatus: 'PENDING_TRANSCRIPTION', fomodGroupKey: 'Posters', notes: params.notes }];
+          return respond(id, assets);
+        }
+        if (method === 'system.pickFolder') return respond(id, { cancelled: false, path: 'workspace/custom-export' });
+        if (method === 'system.openFolder') return respond(id, { opened: true });
+        if (method === 'export.buildPackage') return respond(id, { outputDir: params.outputDir || 'release-build', exportedCount: 3, pexPatchedCount: 1, wroteFomod: true });
+        if (method === 'qa.runBranchCheck') return respond(id, { checkedCount: 5, errors: 1, warnings: 1 });
+        return respond(id, { ok: true });
+      }
+    }
+  };
+})();
+"""
+
+
+def assert_layout_clean(page, label: str, max_toolbar_h: int) -> None:
+    """Asserts zero horizontal body overflow and zero grid-header bleed into the right inspector."""
+    metrics = page.evaluate("""() => {
+      const vw = window.innerWidth;
+      const bodyOverflowX = document.documentElement.scrollWidth > vw + 1;
+      const toolbar = document.querySelector('.grid-toolbar');
+      const toolbarH = toolbar ? Math.round(toolbar.getBoundingClientRect().height) : 0;
+      const center = document.querySelector('.center-pane');
+      const header = document.querySelector('.grid-header');
+      const scrollViewport = document.querySelector('.grid-scroll-viewport');
+      const rightPane = document.querySelector('.right-inspector');
+      let headerBleedsIntoRight = false;
+      if (center && scrollViewport && rightPane) {
+        const cRect = center.getBoundingClientRect();
+        const rRect = rightPane.getBoundingClientRect();
+        headerBleedsIntoRight = cRect.right > rRect.left + 1;
+      }
+      const headerCellBleed = header && center ? Array.from(header.children).some((el) => {
+        const rect = el.getBoundingClientRect();
+        const cRect = center.getBoundingClientRect();
+        const style = window.getComputedStyle(scrollViewport);
+        return (style.overflowX === 'visible') && rect.right > cRect.right + 1;
+      }) : false;
+      return { vw, bodyOverflowX, toolbarH, headerBleedsIntoRight, headerCellBleed };
+    }""")
+    print(f"[{label}] {json.dumps(metrics)}")
+    assert not metrics["bodyOverflowX"], f"{label}: body horizontal overflow detected"
+    assert not metrics["headerBleedsIntoRight"], f"{label}: center pane overflows into right inspector"
+    assert not metrics["headerCellBleed"], f"{label}: grid header cells bleed outside scroll container"
+    assert metrics["toolbarH"] <= max_toolbar_h, f"{label}: toolbar wrapped too tall ({metrics['toolbarH']}px > {max_toolbar_h}px)"
+
+
+def save_shot(page, out_dir: Path | None, name: str) -> None:
+    if out_dir is not None:
+        page.screenshot(path=str(out_dir / name))
+
+
+def run_suite(url: str, shots_dir: Path | None) -> None:
+    page_errors: list[tuple[str, str]] = []
+    console_errors: list[tuple[str, str]] = []
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, channel="msedge")
+
+        # 1. Empty First-Run + Direct Plugin Setup + Drag-and-Drop
+        ctx = browser.new_context(viewport={"width": 1560, "height": 940})
+        ctx.add_init_script("window.__TEST_INITIAL_MODE = 'empty';" + MOCK_BRIDGE_JS)
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: page_errors.append(("empty", str(e))))
+        page.on("console", lambda m: console_errors.append(("empty", m.text)) if m.type == "error" and "404" not in m.text else None)
+        page.goto(url)
+        page.wait_for_load_state("networkidle")
+        page.wait_for_timeout(250)
+
+        assert page.get_by_text("Start translating a mod plugin").is_visible()
+        assert page.get_by_role("button", name="Export").is_disabled()
+        assert page.get_by_role("button", name="QA").is_disabled()
+        assert page.get_by_role("button", name="AI").is_disabled()
+        save_shot(page, shots_dir, "after_01_welcome_hub_1560.png")
+
+        # Simulate drag-and-drop of a Bethesda plugin onto the empty window
+        page.evaluate("window.__emitHostDrop(['mods/SampleMod.esp'])")
+        page.wait_for_timeout(200)
+        assert page.get_by_text("Start Translating a Plugin").is_visible()
+        save_shot(page, shots_dir, "after_02_quick_plugin_setup.png")
+
+        # Complete quick setup and verify live grid loads with toast
+        page.get_by_role("button", name="Open & Start Translating").click()
+        page.wait_for_timeout(350)
+        assert page.locator(".grid-row").count() == 5
+        assert page.locator(".toast-card").is_visible()
+        ctx.close()
+
+        # 2. Loaded Workspace at 1560x940 and 1180x720 + All Interactions
+        for vw, vh, tag, max_tb in [(1560, 940, "1560", 48), (1180, 720, "1180", 76)]:
+            ctx = browser.new_context(viewport={"width": vw, "height": vh})
+            ctx.add_init_script("window.__TEST_INITIAL_MODE = 'loaded';" + MOCK_BRIDGE_JS)
+            page = ctx.new_page()
+            page.on("pageerror", lambda e: page_errors.append((tag, str(e))))
+            page.on("console", lambda m: console_errors.append((tag, m.text)) if m.type == "error" and "404" not in m.text else None)
+            page.goto(url)
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(300)
+            page.locator(".grid-row").first.click()
+            page.wait_for_timeout(250)
+
+            assert_layout_clean(page, f"loaded-dark-{tag}", max_tb)
+            save_shot(page, shots_dir, f"after_03_loaded_dark_{tag}.png")
+
+            if tag == "1560":
+                # Paper theme
+                page.locator("button[title='Toggle Dark / Paper Theme']").click()
+                page.wait_for_timeout(150)
+                save_shot(page, shots_dir, "after_04_loaded_paper_1560.png")
+                page.locator("button[title='Toggle Dark / Paper Theme']").click()
+
+                # Zero search results empty state + Reset Filters
+                page.locator("input[placeholder*='Search text']").fill("zzzz_no_match")
+                page.wait_for_timeout(250)
+                assert page.get_by_text("No strings match your active search or filters").is_visible()
+                save_shot(page, shots_dir, "after_05_zero_results_empty_state.png")
+                page.locator(".grid-empty-state button").click()
+                page.wait_for_timeout(250)
+                assert page.locator(".grid-row").count() == 5
+
+                # Export modal + Build + Open Folder button + Escape close
+                page.get_by_role("button", name="Export").click()
+                page.wait_for_timeout(150)
+                assert page.get_by_text("Export Format").is_visible()
+                page.get_by_role("button", name="Build Package").click()
+                page.wait_for_timeout(250)
+                assert page.get_by_role("button", name="Open Output Folder").is_visible()
+                save_shot(page, shots_dir, "after_06_export_modal_success.png")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+
+                # Shortcuts modal via ? key
+                page.locator(".top-strip").click(position={"x": 5, "y": 5})
+                page.keyboard.press("?")
+                page.wait_for_timeout(150)
+                assert page.get_by_text("Keyboard Shortcuts").is_visible()
+                save_shot(page, shots_dir, "after_07_shortcuts_modal.png")
+                page.keyboard.press("Escape")
+
+                # Assets view + add task
+                page.get_by_role("button", name="Assets").click()
+                page.wait_for_timeout(200)
+                assert page.get_by_role("button", name="Add Texture Task").is_visible()
+                save_shot(page, shots_dir, "after_08_assets_view.png")
+            ctx.close()
+
+        browser.close()
+
+    assert len(page_errors) == 0, f"Unexpected page errors: {page_errors}"
+    assert len(console_errors) == 0, f"Unexpected console errors: {console_errors}"
+    print("PLAYWRIGHT_UX_SUITE_PASSED")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", default="http://localhost:5179")
+    parser.add_argument("--screenshots-dir", default="")
+    args = parser.parse_args()
+    shots = Path(args.screenshots_dir) if args.screenshots_dir else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    run_suite(args.url, shots)
+
+
+if __name__ == "__main__":
+    main()

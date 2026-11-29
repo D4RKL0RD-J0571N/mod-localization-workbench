@@ -6,6 +6,7 @@ interface UnitGridRowProps {
   row: TranslationUnitRowDto;
   rowIndex: number;
   rowNumber: number;
+  sourceLocaleCode: string;
   top: number;
   size: number;
   gridTemplateColumns: string;
@@ -90,7 +91,7 @@ export function UnitGridRow(props: UnitGridRowProps) {
                 title="Keep Original (= Source & Approve)"
                 onClick={(e) => { e.stopPropagation(); props.onQuickCopySource(row); }}
               >
-                =EN✓
+                ={props.sourceLocaleCode}✓
               </button>
             )}
           </>

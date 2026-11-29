@@ -20,10 +20,20 @@ public partial class App : Application
             return;
         }
 
-        string? initialDb = e.Args.FirstOrDefault(a => !a.StartsWith('-')) ?? DiscoverDefaultLocProj();
-        MainWindow window = new(initialDb);
+        string? firstArg = e.Args.FirstOrDefault(a => !a.StartsWith('-'));
+        bool isPluginArg = !string.IsNullOrEmpty(firstArg) && IsPluginSourceFile(firstArg) && File.Exists(firstArg);
+        string? initialDb = isPluginArg ? null : (firstArg ?? DiscoverDefaultLocProj());
+        string? pendingPlugin = isPluginArg ? Path.GetFullPath(firstArg!) : null;
+
+        MainWindow window = new(initialDb, pendingPlugin);
         MainWindow = window;
         window.Show();
+    }
+
+    private static bool IsPluginSourceFile(string path)
+    {
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        return ext is ".esp" or ".esm" or ".esl" or ".pex" or ".txt";
     }
 
     private async Task RunHeadlessSmokeCheckAsync(string[] args)

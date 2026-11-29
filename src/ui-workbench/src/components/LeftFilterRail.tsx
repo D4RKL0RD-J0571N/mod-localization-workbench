@@ -60,7 +60,7 @@ export function LeftFilterRail(props: LeftFilterRailProps) {
       <div>
         <div className="section-label">Source Container</div>
         {['', ...props.containers].map((c) => (
-          <button key={c || 'all'} className={`filter-item ${props.selectedContainer === c ? 'active' : ''}`} onClick={() => props.onSelectContainer(c)}>
+          <button key={c || 'all'} type="button" className={`filter-item ${props.selectedContainer === c ? (c ? 'active' : 'active-default') : ''}`} onClick={() => props.onSelectContainer(c)}>
             <span className="truncate">{c || 'All Containers'}</span>
           </button>
         ))}
@@ -69,7 +69,7 @@ export function LeftFilterRail(props: LeftFilterRailProps) {
       <div>
         <div className="section-label">HITL Workflow State</div>
         {STATE_OPTIONS.map((opt) => (
-          <button key={opt.key} className={`filter-item ${props.selectedState === opt.key ? 'active' : ''}`} onClick={() => props.onSelectState(opt.key)}>
+          <button key={opt.key} type="button" className={`filter-item ${props.selectedState === opt.key ? (opt.key === 'all' ? 'active-default' : 'active') : ''}`} onClick={() => props.onSelectState(opt.key)}>
             <span>{opt.label}</span>
             <span className="mono" style={{ fontSize: 11 }}>{opt.dbKey ? (props.stateCounts[opt.dbKey] ?? 0) : totalCount}</span>
           </button>
@@ -93,7 +93,7 @@ export function LeftFilterRail(props: LeftFilterRailProps) {
           { key: 'added' as const, label: 'Added Upstream', db: 'ADDED' },
           { key: 'removed' as const, label: 'Removed Upstream', db: 'REMOVED' }
         ].map((d) => (
-          <button key={d.key} className={`filter-item ${props.selectedDiff === d.key ? 'active' : ''}`} onClick={() => props.onSelectDiff(d.key)}>
+          <button key={d.key} type="button" className={`filter-item ${props.selectedDiff === d.key ? (d.key === 'all' ? 'active-default' : 'active') : ''}`} onClick={() => props.onSelectDiff(d.key)}>
             <span>{d.label}</span>
             {d.db && <span className="mono" style={{ fontSize: 11 }}>{props.diffCounts[d.db] ?? 0}</span>}
           </button>
@@ -104,7 +104,7 @@ export function LeftFilterRail(props: LeftFilterRailProps) {
           { key: 'warn' as const, label: 'QA Warnings', db: 'WARN' },
           { key: 'info' as const, label: 'QA Info / Encoding', db: 'INFO' }
         ].map((q) => (
-          <button key={q.key} className={`filter-item ${props.selectedQa === q.key ? 'active' : ''}`} onClick={() => props.onSelectQa(q.key)}>
+          <button key={q.key} type="button" className={`filter-item ${props.selectedQa === q.key ? (q.key === 'all' ? 'active-default' : 'active') : ''}`} onClick={() => props.onSelectQa(q.key)}>
             <span>{q.label}</span>
             {q.db && <span className="mono" style={{ fontSize: 11 }}>{props.qaCounts[q.db] ?? 0}</span>}
           </button>

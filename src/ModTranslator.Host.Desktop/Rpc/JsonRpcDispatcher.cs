@@ -29,13 +29,18 @@ public sealed partial class JsonRpcDispatcher : IDisposable
     private readonly AiBatchCoordinator _aiCoordinator = new();
     private readonly AiConnectionDetector _aiDetector = new();
     private readonly McpStdioClientProvider _mcpClient = new();
+    private string? _pendingPluginPath;
     private LocProjStore? _store;
 
-    public JsonRpcDispatcher(string? initialLocProjPath, Action<string> emitNotification)
+    public JsonRpcDispatcher(string? initialLocProjPath, Action<string> emitNotification, string? pendingPluginPath = null)
     {
         _emitNotification = emitNotification;
+        _pendingPluginPath = pendingPluginPath;
         if (!string.IsNullOrEmpty(initialLocProjPath) && File.Exists(initialLocProjPath))
+        {
             _store = new LocProjStore(initialLocProjPath);
+            RecordCurrentStoreInRecents();
+        }
     }
 
     public void Dispose() => _store?.Dispose();
@@ -71,6 +76,14 @@ public sealed partial class JsonRpcDispatcher : IDisposable
     {
         "app.getInitialState" => GetInitialState(),
         "project.pickAndOpen" => PickAndOpenProject(),
+        "project.openPath" => OpenProjectByPath(p),
+        "project.listRecent" => RecentProjectsRegistry.LoadValid(),
+        "project.removeRecent" => RecentProjectsRegistry.Remove(GetString(p, "path")),
+        "project.pickFile" => PickSingleFile(p),
+        "project.pickSaveLocProj" => PickSaveLocProj(p),
+        "project.suggestLocProjPath" => new { suggestedLocProjPath = SuggestLocProjPathForPlugin(GetString(p, "pluginPath")) },
+        "project.quickStartFromPlugin" => QuickStartFromPlugin(p),
+        "project.importFilesByPath" => ImportFilesByPath(p),
         "project.createAndOpen" => CreateAndOpenProject(p),
         "project.createBranch" => CreateBranch(p),
         "project.pickAndImportContainer" => PickAndImportContainer(p),
@@ -103,7 +116,10 @@ public sealed partial class JsonRpcDispatcher : IDisposable
         "ai.startBatch" => await StartAiBatchAsync(p),
         "ai.resolveCandidate" => ResolveAiCandidate(p),
         "assets.list" => RequireStore().LoadAssetTasks(GetString(p, "branchSlug")),
+        "assets.create" => CreateAssetTask(p),
         "assets.update" => UpdateAssetTask(p),
+        "system.pickFolder" => PickFolder(p),
+        "system.openFolder" => OpenFolderInExplorer(p),
         "export.buildPackage" => BuildExportPackage(p),
         _ => throw new InvalidOperationException($"Unknown JSON-RPC method: {method}")
     };
@@ -114,8 +130,12 @@ public sealed partial class JsonRpcDispatcher : IDisposable
 
     private object GetInitialState()
     {
+        string? pending = _pendingPluginPath;
+        _pendingPluginPath = null;
+        IReadOnlyList<RecentProjectEntry> recents = RecentProjectsRegistry.LoadValid();
+
         if (_store is null)
-            return new { hasProject = false };
+            return new { hasProject = false, recentProjects = recents, pendingPluginPath = pending, suggestedLocProjPath = string.IsNullOrEmpty(pending) ? null : SuggestLocProjPathForPlugin(pending) };
 
         ProjectSummaryDto summary = _store.GetProjectSummary();
         return new
@@ -123,7 +143,9 @@ public sealed partial class JsonRpcDispatcher : IDisposable
             hasProject = true,
             databasePath = _store.DatabasePath,
             project = summary,
-            glossary = _store.LoadAllGlossaryTerms()
+            glossary = _store.LoadAllGlossaryTerms(),
+            recentProjects = recents,
+            pendingPluginPath = pending
         };
     }
 
@@ -173,6 +195,9 @@ public sealed partial class JsonRpcDispatcher : IDisposable
         string outputDir = ResolveExportOutputDir(store.DatabasePath, GetString(p, "outputDir"));
         HashSet<HitlState> exportStates = [HitlState.HumanEdited, HitlState.Approved, HitlState.Locked];
 
+        if (profile == "PATCHED_ESP")
+            return ExportPatchedEsp(store, branchSlug, outputDir, exportStates);
+
         if (profile is "TMX" or "CSV" or "TSV" or "LOCBUNDLE")
             return ExportSingleFormat(store, project, branchSlug, profile, outputDir, exportStates);
 
@@ -180,11 +205,12 @@ public sealed partial class JsonRpcDispatcher : IDisposable
         List<BranchBuildInput> branchInputs = BuildBranchExportInputs(store, project, branchSlug, profile, exportStates);
         string? optionalFolder = Directory.Exists(Path.Combine(outputDir, "03_Posters_ES")) ? "03_Posters_ES" : null;
 
-        return ReleasePackageExporter.BuildDsdFomodPackage(
+        ReleaseBuildSummary pkg = ReleasePackageExporter.BuildDsdFomodPackage(
             outputDir, project.Name, "Translator", "1.0.0", "https://example.invalid",
             $"Zero-ESP-overwrite DSD package for {project.Name}.",
             branchInputs.FirstOrDefault()?.PluginFileName ?? "Plugin.esp",
             branchInputs, allowlist, optionalFolder);
+        return new { outputDir = Path.GetFullPath(pkg.OutputDir), exportedCount = pkg.TotalDsdEntries, pexPatchedCount = pkg.PatchedPexFiles, wroteFomod = pkg.WroteFomod };
     }
 
     private static string ResolveExportOutputDir(string dbPath, string rawOut) =>
@@ -208,7 +234,7 @@ public sealed partial class JsonRpcDispatcher : IDisposable
         else if (profile == "TSV") InterchangeCodecs.ExportDelimited(outPath, units, '\t');
         else if (profile == "LOCBUNDLE") InterchangeCodecs.ExportLocBundle(outPath, project.Name, branchSlug, units);
         else InterchangeCodecs.ExportTmx(outPath, project.SourceLocale, project.TargetLocale, units);
-        return new { outputPath = outPath, exportedCount = units.Count };
+        return new { outputDir = Path.GetFullPath(outputDir), outputPath = Path.GetFullPath(outPath), exportedCount = units.Count };
     }
 
     private static List<BranchBuildInput> BuildBranchExportInputs(

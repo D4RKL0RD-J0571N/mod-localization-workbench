@@ -8,6 +8,8 @@ import { CopyableValue } from './CopyableValue';
 
 interface ProtectedTagEditorProps {
   unit?: TranslationUnitRowDto;
+  sourceLocaleCode: string;
+  targetLocaleCode: string;
   onSave: (unitId: number, targetText: string, comment: string, approve: boolean, advanceNext?: boolean, propagateSameSource?: boolean) => Promise<void>;
   onSetState: (unitId: number, hitlState: HitlState) => Promise<void>;
 }
@@ -47,7 +49,7 @@ function setEditorContent(view: EditorView | null, nextText: string): void {
 }
 
 /** Dual-pane source/target editor protecting Bethesda engine tokens via atomic CodeMirror widgets. */
-export function ProtectedTagEditor({ unit, onSave, onSetState }: ProtectedTagEditorProps) {
+export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, onSave, onSetState }: ProtectedTagEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [draft, setDraft] = useState('');
@@ -89,6 +91,7 @@ export function ProtectedTagEditor({ unit, onSave, onSetState }: ProtectedTagEdi
 
   const isPexLocked = unit.pexSafetyTier === 'tier3StructuralLocked';
   const isLocked = unit.hitlState === 'locked';
+  const isDirty = draft !== unit.targetText || comment !== unit.reviewerComment;
   const replaceDraft = (next: string) => { setDraft(next); setEditorContent(viewRef.current, next); };
   const cleanCurrent = () => replaceDraft(draft.replace(/\r\n/g, '\n').replace(/[ \t]{2,}/g, ' ').trim());
 
@@ -139,7 +142,7 @@ export function ProtectedTagEditor({ unit, onSave, onSetState }: ProtectedTagEdi
       <div className="editor-columns">
         <div className="editor-col">
           <div className="section-label" style={{ marginBottom: 0 }}>
-            <span>Source ({unit.previousSourceText ? 'Updated Upstream' : 'EN'})</span>
+            <span>Source ({unit.previousSourceText ? 'Updated Upstream' : sourceLocaleCode})</span>
             <CopyableValue value={unit.sourceText} label="Copy Source" mono={false} />
           </div>
           <div className="source-box">
@@ -152,7 +155,10 @@ export function ProtectedTagEditor({ unit, onSave, onSetState }: ProtectedTagEdi
           </div>
         </div>
         <div className="editor-col">
-          <div className="section-label" style={{ marginBottom: 0 }}>Target ({draft.length} chars) · {unit.hitlState.toUpperCase()}</div>
+          <div className="section-label" style={{ marginBottom: 0 }}>
+            <span>Target ({targetLocaleCode} · {draft.length} chars) · {unit.hitlState.toUpperCase()}</span>
+            {isDirty && <span className="pill pill-needsreview">UNSAVED</span>}
+          </div>
           <div ref={hostRef} className="cm-host" />
         </div>
       </div>

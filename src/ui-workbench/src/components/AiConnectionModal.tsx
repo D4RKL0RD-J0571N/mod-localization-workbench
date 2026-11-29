@@ -5,6 +5,9 @@ import type { AiConnectionProbeResult, AiPreflightEstimate, DetectedAiEndpointDt
 
 interface AiConnectionModalProps {
   branchSlug: string;
+  sourceLocale: string;
+  targetLocale: string;
+  availableRecordSigs: string[];
   onClose: () => void;
   onPreflight: (cfg: Record<string, unknown>) => Promise<AiPreflightEstimate>;
   onStartBatch: (cfg: Record<string, unknown>) => Promise<void>;
@@ -62,7 +65,7 @@ function McpServerBridgeCard() {
 }
 
 /** Dynamic AI / CLI / MCP Connection & Batch Pre-Flight Modal. */
-export function AiConnectionModal({ branchSlug, onClose, onPreflight, onStartBatch }: AiConnectionModalProps) {
+export function AiConnectionModal({ branchSlug, sourceLocale, targetLocale, availableRecordSigs, onClose, onPreflight, onStartBatch }: AiConnectionModalProps) {
   const [mode, setMode] = useState<'http' | 'cli' | 'mcpClient' | 'mcpServer'>('http');
   const [providerKind, setProviderKind] = useState('lmStudio');
   const [endpointUrl, setEndpointUrl] = useState('http://127.0.0.1:1234/v1');
@@ -75,15 +78,25 @@ export function AiConnectionModal({ branchSlug, onClose, onPreflight, onStartBat
   const [mcpToolName, setMcpToolName] = useState('');
   const [mcpTools, setMcpTools] = useState<McpToolInfoDto[]>([]);
   const [maxUnits, setMaxUnits] = useState(50);
+  const [selectedSigs, setSelectedSigs] = useState<string[]>([]);
   const [detected, setDetected] = useState<DetectedAiEndpointDto[]>([]);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [probeResult, setProbeResult] = useState<AiConnectionProbeResult | null>(null);
   const [estimate, setEstimate] = useState<AiPreflightEstimate | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, onClose]);
 
   const scan = async () => {
     setBusy(true);
+    setError('');
     try { setDetected(await callRpc<DetectedAiEndpointDto[]>('ai.detectConnections')); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
 
@@ -117,9 +130,9 @@ export function AiConnectionModal({ branchSlug, onClose, onPreflight, onStartBat
     endpointUrl,
     modelId,
     apiKey: apiKey || null,
-    sourceLocale: 'en',
-    targetLocale: 'es',
-    recordSigs: ['INFO', 'QUST', 'BOOK', 'MESG'],
+    sourceLocale,
+    targetLocale,
+    recordSigs: selectedSigs.length > 0 ? selectedSigs : null,
     batchSize: 10,
     maxConcurrency: mode === 'http' ? 2 : 1,
     maxUnits,
@@ -130,12 +143,17 @@ export function AiConnectionModal({ branchSlug, onClose, onPreflight, onStartBat
     mcpToolName: mcpToolName || null
   });
 
+  const toggleSig = (sig: string) => {
+    setEstimate(null);
+    setSelectedSigs((prev) => (prev.includes(sig) ? prev.filter((s) => s !== sig) : [...prev, sig]));
+  };
+
   return (
-    <div className="modal-backdrop">
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
       <div className="modal-box modal-box-wide">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h3 style={{ margin: 0 }}>Dynamic AI, CLI &amp; MCP Connections (Guarded Candidates Only)</h3>
-          <button className="btn btn-sm" disabled={busy} onClick={() => void scan()}><RefreshCw size={12} /> Rescan</button>
+        <div className="modal-header">
+          <h3 style={{ margin: 0 }}>AI, CLI &amp; MCP Connections ({sourceLocale.toUpperCase()} → {targetLocale.toUpperCase()})</h3>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void scan()}><RefreshCw size={12} /> Rescan</button>
         </div>
 
         <DetectedEndpointsStrip detected={detected} loading={busy} onSelect={applyDetected} />
@@ -185,20 +203,39 @@ export function AiConnectionModal({ branchSlug, onClose, onPreflight, onStartBat
               </div>
             )}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <label style={{ fontSize: 12 }}>Max Units:</label>
-              <input className="input" style={{ width: 90 }} type="number" value={maxUnits} onChange={(e) => setMaxUnits(Number(e.target.value))} />
-              <button className="btn btn-sm" disabled={busy} onClick={async () => {
-                setBusy(true);
+              <input className="input" style={{ width: 84 }} type="number" min={1} value={maxUnits} onChange={(e) => setMaxUnits(Math.max(1, Number(e.target.value)))} />
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={async () => {
+                setBusy(true); setError('');
                 try {
                   const res = await callRpc<AiConnectionProbeResult>('ai.testConnection', buildPayload());
                   setProbeResult(res);
                   if (res.discoveredModels.length > 0) setDiscoveredModels(res.discoveredModels);
                   if (res.mcpTools.length > 0) { setMcpTools(res.mcpTools); if (!mcpToolName) setMcpToolName(res.mcpTools[0].name); }
-                } finally { setBusy(false); }
+                } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+                finally { setBusy(false); }
               }}>{mode === 'cli' ? <Terminal size={12} /> : <Wifi size={12} />} Test / Probe</button>
               {probeResult && <span className={`pill ${probeResult.success ? 'pill-approved' : 'pill-qa-error'}`}>{probeResult.message} ({probeResult.latencyMs}ms)</span>}
             </div>
+
+            {availableRecordSigs.length > 0 && (
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="section-label" style={{ marginBottom: 0 }}>
+                  <span>Target Record Types ({selectedSigs.length === 0 ? 'All Untranslated' : `${selectedSigs.length} selected`})</span>
+                  {selectedSigs.length > 0 && <button type="button" className="btn btn-sm" onClick={() => setSelectedSigs([])}>All</button>}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {availableRecordSigs.map((sig) => (
+                    <button key={sig} type="button" className={`btn btn-sm ${selectedSigs.includes(sig) ? 'btn-primary' : ''}`} onClick={() => toggleSig(sig)}>
+                      {sig}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {error && <div className="inline-error">{error}</div>}
 
             {estimate && (
               <div className="card mono" style={{ fontSize: 12 }}>
@@ -209,18 +246,22 @@ export function AiConnectionModal({ branchSlug, onClose, onPreflight, onStartBat
           </>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button className="btn" onClick={onClose}>Close</button>
+        <div className="modal-footer">
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>Close</button>
           {mode !== 'mcpServer' && (
             <>
-              <button className="btn" disabled={busy} onClick={async () => {
-                setBusy(true);
-                try { setEstimate(await onPreflight(buildPayload())); } finally { setBusy(false); }
+              <button type="button" className="btn" disabled={busy} onClick={async () => {
+                setBusy(true); setError('');
+                try { setEstimate(await onPreflight(buildPayload())); }
+                catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+                finally { setBusy(false); }
               }}>Pre-Flight Estimate</button>
-              <button className="btn btn-primary" disabled={busy || !estimate} onClick={async () => {
-                setBusy(true);
-                try { await onStartBatch(buildPayload()); onClose(); } finally { setBusy(false); }
-              }}>Run Candidate Batch</button>
+              <button type="button" className="btn btn-primary" disabled={busy || !estimate} onClick={async () => {
+                setBusy(true); setError('');
+                try { await onStartBatch(buildPayload()); onClose(); }
+                catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+                finally { setBusy(false); }
+              }}>{busy ? 'Running Batch...' : 'Run Candidate Batch'}</button>
             </>
           )}
         </div>

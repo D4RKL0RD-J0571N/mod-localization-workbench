@@ -18,12 +18,17 @@ public sealed partial class JsonRpcDispatcher
 
     private object PickAndOpenProject()
     {
-        string? selected = RunFileDialog(false, "Localization Project (*.locproj)|*.locproj");
+        string? selected = RunFileDialog(false,
+            "All Supported (*.locproj;*.esp;*.esm;*.esl)|*.locproj;*.esp;*.esm;*.esl|Localization Project (*.locproj)|*.locproj|Bethesda Plugins (*.esp;*.esm;*.esl)|*.esp;*.esm;*.esl");
         if (string.IsNullOrEmpty(selected))
-            return GetInitialState();
+            return new { cancelled = true };
+
+        if (IsSupportedSourceFile(selected))
+            return new { cancelled = false, pickedPluginPath = selected, suggestedLocProjPath = SuggestLocProjPathForPlugin(selected) };
 
         _store?.Dispose();
         _store = new LocProjStore(selected);
+        RecordCurrentStoreInRecents();
         return GetInitialState();
     }
 
@@ -44,7 +49,8 @@ public sealed partial class JsonRpcDispatcher
         string srcLang = string.IsNullOrWhiteSpace(GetString(p, "sourceLocale")) ? "en" : GetString(p, "sourceLocale");
         string dstLang = string.IsNullOrWhiteSpace(GetString(p, "targetLocale")) ? "es" : GetString(p, "targetLocale");
         _store.EnsureProject(slug, safeName, "skyrimse", srcLang, dstLang);
-        _store.EnsureBranch(slug, "main", "Main Branch", "1.0", isPrimary: true);
+        _store.EnsureBranch(slug, "main", "Main", "1.0", isPrimary: true);
+        RecordCurrentStoreInRecents();
         return GetInitialState();
     }
 

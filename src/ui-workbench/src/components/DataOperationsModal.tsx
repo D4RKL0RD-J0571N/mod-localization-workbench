@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Trash2, X } from 'lucide-react';
 import { callRpc } from '../rpc/bridge';
+import { COMMON_LANGUAGES } from '../constants/languages';
 import type {
   BatchScopeKind,
   BulkTransitionAction,
@@ -138,63 +139,88 @@ function CleanAndStatePanel({ branchSlug, scope, selectedIds, activeFilter, onAp
   );
 }
 
-function WorkspaceManagePanel({ branchSlug, project, onDataChanged }: {
+function WorkspaceManagePanel({ branchSlug, project, onDataChanged, onError }: {
   branchSlug: string; project?: ProjectSummaryDto;
   onDataChanged: (msg: string, projChanged?: boolean, openedNew?: boolean) => Promise<void>;
+  onError: (msg: string) => void;
 }) {
-  const [newProjName, setNewProjName] = useState('My Skyrim Mod Translation');
+  const [newProjName, setNewProjName] = useState('Mod Translation');
+  const [sourceLocale, setSourceLocale] = useState(() => localStorage.getItem('mt_last_src_locale') || 'en');
+  const [targetLocale, setTargetLocale] = useState(() => localStorage.getItem('mt_last_dst_locale') || 'es');
   const [newBranchSlug, setNewBranchSlug] = useState('');
   const [busy, setBusy] = useState(false);
   const activeBranch = project?.branches.find((b) => b.branchSlug === branchSlug);
 
   const invoke = async (fn: () => Promise<void>) => {
     setBusy(true);
-    try { await fn(); } finally { setBusy(false); }
+    onError('');
+    try { await fn(); }
+    catch (e) { onError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div className="card" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-        <input className="input" style={{ flex: 1 }} value={newProjName} onChange={(e) => setNewProjName(e.target.value)} placeholder="New project name..." />
-        <button className="btn btn-primary" disabled={busy} onClick={() => void invoke(async () => {
-          await callRpc('project.createAndOpen', { name: newProjName, sourceLocale: 'en', targetLocale: 'es' });
-          await onDataChanged(`Created new project '${newProjName}'.`, true, true);
-        })}>New .locproj</button>
+      <div className="card" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        <input className="input" style={{ flex: '1 1 180px' }} value={newProjName} onChange={(e) => setNewProjName(e.target.value)} placeholder="New project name..." />
+        <select className="select" value={sourceLocale} onChange={(e) => setSourceLocale(e.target.value)} aria-label="Source language">
+          {COMMON_LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.code.toUpperCase()}</option>)}
+        </select>
+        <span style={{ color: 'var(--text-muted)' }}>→</span>
+        <select className="select" value={targetLocale} onChange={(e) => setTargetLocale(e.target.value)} aria-label="Target language">
+          {COMMON_LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.code.toUpperCase()}</option>)}
+        </select>
+        <button type="button" className="btn btn-primary" disabled={busy || !newProjName.trim()} onClick={() => void invoke(async () => {
+          localStorage.setItem('mt_last_src_locale', sourceLocale);
+          localStorage.setItem('mt_last_dst_locale', targetLocale);
+          await callRpc('project.createAndOpen', { name: newProjName, sourceLocale, targetLocale });
+          await onDataChanged(`Created new project '${newProjName}' (${sourceLocale} → ${targetLocale}).`, true, true);
+        })}>New Empty .locproj</button>
       </div>
 
-      <div className="card" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <input className="input" style={{ width: 170 }} value={newBranchSlug} onChange={(e) => setNewBranchSlug(e.target.value)} placeholder="New branch slug (e.g. 2.1)" />
-        <button className="btn" disabled={busy || !newBranchSlug.trim()} onClick={() => void invoke(async () => {
-          await callRpc('project.createBranch', { branchSlug: newBranchSlug, displayName: newBranchSlug, upstreamVersion: newBranchSlug });
-          setNewBranchSlug('');
-          await onDataChanged(`Created branch '${newBranchSlug}'.`, true);
-        })}>Add Branch</button>
-        <button className="btn btn-primary" disabled={busy} onClick={() => void invoke(async () => {
-          const r = await callRpc<{ cancelled?: boolean; fileName?: string; added?: number; modified?: number }>('project.pickAndImportContainer', { branchSlug });
-          if (!r.cancelled) await onDataChanged(`Imported ${r.fileName} (${r.added} added, ${r.modified} modified).`, true);
-        })}>Import ESP/ESM/PEX/TXT</button>
-        <button className="btn" disabled={busy} onClick={() => void invoke(async () => {
-          const r = await callRpc<{ cancelled?: boolean; hydrated?: number }>('project.pickAndHydrateLegacy', { branchSlug });
-          if (!r.cancelled) await onDataChanged(`Hydrated ${r.hydrated} translations from legacy plugin.`, true);
-        })}>Hydrate Legacy ESP</button>
-        <button className="btn" disabled={busy} onClick={() => void invoke(async () => {
-          const r = await callRpc<{ databaseBytes: number }>('project.optimizeDatabase');
-          await onDataChanged(`Rebuilt FTS5 & vacuumed SQLite (${(r.databaseBytes / 1024).toFixed(0)} KB).`, false);
-        })}>Vacuum DB</button>
-      </div>
-
-      <div className="card">
-        <div className="section-label">Containers in {branchSlug || '(none)'}</div>
-        {(activeBranch?.containers ?? []).map((c) => (
-          <div key={c} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
-            <span className="mono">{c}</span>
-            <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => void invoke(async () => {
-              await callRpc('project.removeContainer', { branchSlug, relativePath: c });
-              await onDataChanged(`Removed container ${c}.`, true);
-            })}><Trash2 size={12} /> Remove</button>
+      {project && (
+        <>
+          <div className="card" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input className="input" style={{ width: 170 }} value={newBranchSlug} onChange={(e) => setNewBranchSlug(e.target.value)} placeholder="New branch slug (e.g. 2.1)" />
+            <button type="button" className="btn" disabled={busy || !newBranchSlug.trim()} onClick={() => void invoke(async () => {
+              await callRpc('project.createBranch', { branchSlug: newBranchSlug, displayName: newBranchSlug, upstreamVersion: newBranchSlug });
+              setNewBranchSlug('');
+              await onDataChanged(`Created branch '${newBranchSlug}'.`, true);
+            })}>Add Branch</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void invoke(async () => {
+              const r = await callRpc<{ cancelled?: boolean; fileName?: string; added?: number; modified?: number }>('project.pickAndImportContainer', { branchSlug });
+              if (!r.cancelled) await onDataChanged(`Imported ${r.fileName} (${r.added} added, ${r.modified} modified).`, true);
+            })}>Import ESP/ESM/PEX/TXT</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => void invoke(async () => {
+              const r = await callRpc<{ cancelled?: boolean; hydrated?: number }>('project.pickAndHydrateLegacy', { branchSlug });
+              if (!r.cancelled) await onDataChanged(`Hydrated ${r.hydrated} translations from legacy plugin.`, true);
+            })}>Hydrate Legacy ESP</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => void invoke(async () => {
+              const r = await callRpc<{ databaseBytes: number }>('project.optimizeDatabase');
+              await onDataChanged(`Rebuilt FTS5 & vacuumed SQLite (${(r.databaseBytes / 1024).toFixed(0)} KB).`, false);
+            })}>Vacuum DB</button>
           </div>
-        ))}
-      </div>
+
+          <div className="card">
+            <div className="section-label">Containers in {branchSlug || '(none)'}</div>
+            {(activeBranch?.containers ?? []).length === 0 ? (
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '6px 0' }}>
+                No plugins or scripts imported yet. Click <strong>Import ESP/ESM/PEX/TXT</strong> above or drag files onto the window.
+              </div>
+            ) : (
+              (activeBranch?.containers ?? []).map((c) => (
+                <div key={c} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
+                  <span className="mono">{c}</span>
+                  <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => void invoke(async () => {
+                    await callRpc('project.removeContainer', { branchSlug, relativePath: c });
+                    await onDataChanged(`Removed container ${c}.`, true);
+                  })}><Trash2 size={12} /> Remove</button>
+                </div>
+              ))
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -251,9 +277,16 @@ function GlossaryPanel({ glossary, onGlossaryUpdated }: {
 
 /** Unified Data Operations modal covering Find/Replace, Clean, Spreadsheet Paste, Containers, and Glossary. */
 export function DataOperationsModal(props: DataOpsModalProps) {
-  const [tab, setTab] = useState<'replace' | 'clean' | 'spreadsheet' | 'workspace' | 'glossary'>(props.initialTab ?? 'replace');
+  const hasProject = Boolean(props.project);
+  const [tab, setTab] = useState<'replace' | 'clean' | 'spreadsheet' | 'workspace' | 'glossary'>(!hasProject ? 'workspace' : (props.initialTab ?? 'replace'));
   const [scope, setScope] = useState<BatchScopeKind>(props.selectedIds.length > 0 ? 'selectedIds' : 'currentFilter');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') props.onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [props]);
 
   const handleBatchDone = async (res: DataOperationResult) => {
     setError('');
@@ -261,22 +294,22 @@ export function DataOperationsModal(props: DataOpsModalProps) {
   };
 
   return (
-    <div className="modal-backdrop">
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
       <div className="modal-box modal-box-wide">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h3 style={{ margin: 0 }}>Data Operations &amp; Workspace Manager ({props.branchSlug})</h3>
-          <button type="button" className="btn btn-sm" onClick={props.onClose}>Close</button>
+        <div className="modal-header">
+          <h3 style={{ margin: 0 }}>Data Operations &amp; Workspace Manager{props.branchSlug ? ` (${props.branchSlug})` : ''}</h3>
+          <button type="button" className="btn btn-sm" onClick={props.onClose}><X size={13} /></button>
         </div>
 
         <div className="tabs-bar">
-          <button type="button" className={`tab-btn ${tab === 'replace' ? 'active' : ''}`} onClick={() => setTab('replace')}>Find &amp; Replace</button>
-          <button type="button" className={`tab-btn ${tab === 'clean' ? 'active' : ''}`} onClick={() => setTab('clean')}>Clean &amp; Bulk State</button>
-          <button type="button" className={`tab-btn ${tab === 'spreadsheet' ? 'active' : ''}`} onClick={() => setTab('spreadsheet')}>Spreadsheet (TSV/CSV)</button>
+          {hasProject && <button type="button" className={`tab-btn ${tab === 'replace' ? 'active' : ''}`} onClick={() => setTab('replace')}>Find &amp; Replace</button>}
+          {hasProject && <button type="button" className={`tab-btn ${tab === 'clean' ? 'active' : ''}`} onClick={() => setTab('clean')}>Clean &amp; Bulk State</button>}
+          {hasProject && <button type="button" className={`tab-btn ${tab === 'spreadsheet' ? 'active' : ''}`} onClick={() => setTab('spreadsheet')}>Spreadsheet (TSV/CSV)</button>}
           <button type="button" className={`tab-btn ${tab === 'workspace' ? 'active' : ''}`} onClick={() => setTab('workspace')}>Project &amp; Files</button>
-          <button type="button" className={`tab-btn ${tab === 'glossary' ? 'active' : ''}`} onClick={() => setTab('glossary')}>Glossary ({props.glossary.length})</button>
+          {hasProject && <button type="button" className={`tab-btn ${tab === 'glossary' ? 'active' : ''}`} onClick={() => setTab('glossary')}>Glossary ({props.glossary.length})</button>}
         </div>
 
-        {(tab === 'replace' || tab === 'clean' || tab === 'spreadsheet') && (
+        {hasProject && (tab === 'replace' || tab === 'clean' || tab === 'spreadsheet') && (
           <div style={{ display: 'flex', gap: 12, fontSize: 12, alignItems: 'center' }}>
             <strong>Scope:</strong>
             <label>
@@ -290,7 +323,7 @@ export function DataOperationsModal(props: DataOpsModalProps) {
           </div>
         )}
 
-        {error && <div className="card pill-qa-error">{error}</div>}
+        {error && <div className="inline-error">{error}</div>}
         {tab === 'replace' && <FindReplacePanel branchSlug={props.branchSlug} scope={scope} selectedIds={props.selectedIds} activeFilter={props.activeFilter} onApplied={handleBatchDone} />}
         {tab === 'clean' && <CleanAndStatePanel branchSlug={props.branchSlug} scope={scope} selectedIds={props.selectedIds} activeFilter={props.activeFilter} onApplied={handleBatchDone} />}
         {tab === 'spreadsheet' && (
@@ -304,7 +337,7 @@ export function DataOperationsModal(props: DataOpsModalProps) {
             onStatusMsg={(msg) => props.onDataChanged(msg)}
           />
         )}
-        {tab === 'workspace' && <WorkspaceManagePanel branchSlug={props.branchSlug} project={props.project} onDataChanged={props.onDataChanged} />}
+        {tab === 'workspace' && <WorkspaceManagePanel branchSlug={props.branchSlug} project={props.project} onDataChanged={props.onDataChanged} onError={setError} />}
         {tab === 'glossary' && <GlossaryPanel glossary={props.glossary} onGlossaryUpdated={props.onGlossaryUpdated} />}
       </div>
     </div>

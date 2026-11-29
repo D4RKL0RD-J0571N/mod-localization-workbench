@@ -56,11 +56,42 @@ export interface GlossaryTermDto {
   notes: string;
 }
 
+export interface RecentProjectEntry {
+  path: string;
+  name: string;
+  sourceLocale: string;
+  targetLocale: string;
+  lastOpenedUtc: string;
+}
+
 export interface InitialStateResult {
   hasProject: boolean;
   databasePath?: string;
   project?: ProjectSummaryDto;
   glossary?: GlossaryTermDto[];
+  recentProjects?: RecentProjectEntry[];
+  pendingPluginPath?: string | null;
+  suggestedLocProjPath?: string | null;
+}
+
+export interface PickAndOpenResult extends Partial<InitialStateResult> {
+  cancelled?: boolean;
+  pickedPluginPath?: string;
+  suggestedLocProjPath?: string;
+}
+
+export interface ExportBuildResultDto {
+  outputDir: string;
+  outputPath?: string;
+  exportedCount: number;
+  pexPatchedCount?: number;
+  wroteFomod?: boolean;
+}
+
+export interface ToastItem {
+  id: number;
+  kind: 'info' | 'success' | 'warn' | 'error';
+  message: string;
 }
 
 export interface TranslationUnitRowDto {

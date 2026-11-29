@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { callRpc, subscribeNotifications } from './rpc/bridge';
 import type {
-  AiPreflightEstimate, AssetTaskDto, ContextMenuState, GlossaryTermDto, HitlState,
-  InitialStateResult, PexSafetyTier, ProjectSummaryDto, QaSeverity, SearchMode,
-  SearchScope, TargetPresenceFilter, TranslationUnitRowDto, UnitContextInspectorDto,
-  UnitPageResult, UnitQueryFilter, UpstreamDiffStatus
+  AiPreflightEstimate, AssetTaskDto, ContextMenuState, ExportBuildResultDto, GlossaryTermDto,
+  HitlState, InitialStateResult, PexSafetyTier, PickAndOpenResult, ProjectSummaryDto, QaSeverity,
+  RecentProjectEntry, SearchMode, SearchScope, TargetPresenceFilter, TranslationUnitRowDto,
+  UnitContextInspectorDto, UnitPageResult, UnitQueryFilter, UpstreamDiffStatus
 } from './types/workbench';
+import { formatLocaleCode } from './constants/languages';
+import { useToastQueue } from './hooks/useToastQueue';
 import { useWorkbenchActions } from './hooks/useWorkbenchActions';
 import { TopCommandStrip } from './components/TopCommandStrip';
+import { WelcomeHub } from './components/WelcomeHub';
+import { QuickPluginSetupModal } from './components/QuickPluginSetupModal';
 import { LeftFilterRail } from './components/LeftFilterRail';
 import { VirtualizedUnitGrid } from './components/VirtualizedUnitGrid';
 import { ProtectedTagEditor } from './components/ProtectedTagEditor';
@@ -16,16 +20,23 @@ import { AssetChecklistView } from './components/AssetChecklistView';
 import { DataOperationsModal } from './components/DataOperationsModal';
 import { AiConnectionModal, ExportPackageModal } from './components/Modals';
 import { WorkbenchContextMenu } from './components/WorkbenchContextMenu';
+import { ToastStack } from './components/ToastStack';
+import { ShortcutsModal } from './components/ShortcutsModal';
 
-/** Root workbench shell coordinating project state, spreadsheet grid, protected editor, and RPC modals. */
+function errMsg(e: unknown): string { return e instanceof Error ? e.message : String(e); }
+
+/** Root workbench shell coordinating welcome onboarding, drag-and-drop plugin open, spreadsheet grid, and RPC modals. */
 export function App() {
-  const [theme, setTheme] = useState<'dark' | 'paper'>('dark');
+  const { toasts, notify, dismiss } = useToastQueue();
+  const [theme, setTheme] = useState<'dark' | 'paper'>(() => (localStorage.getItem('mt_theme') === 'paper' ? 'paper' : 'dark'));
   const [project, setProject] = useState<ProjectSummaryDto | undefined>();
+  const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>([]);
   const [glossary, setGlossary] = useState<GlossaryTermDto[]>([]);
   const [branchSlug, setBranchSlug] = useState('');
   const [viewMode, setViewMode] = useState<'strings' | 'assets'>('strings');
-  const [statusBanner, setStatusBanner] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [showLeftRail, setShowLeftRail] = useState(true);
+  const [showRightInspector, setShowRightInspector] = useState(true);
 
   const [selectedState, setSelectedState] = useState<HitlState | 'all'>('all');
   const [selectedDiff, setSelectedDiff] = useState<UpstreamDiffStatus | 'all'>('all');
@@ -34,7 +45,6 @@ export function App() {
   const [selectedContainer, setSelectedContainer] = useState('');
   const [targetPresence, setTargetPresence] = useState<TargetPresenceFilter>('all');
   const [selectedPexTier, setSelectedPexTier] = useState<PexSafetyTier | 'all'>('all');
-
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMode, setSearchMode] = useState<SearchMode>('smart');
   const [searchScope, setSearchScope] = useState<SearchScope>('all');
@@ -53,15 +63,34 @@ export function App() {
   const [page, setPage] = useState<UnitPageResult>({ totalMatched: 0, rows: [], stateCounts: {}, diffCounts: {}, qaCounts: {}, recordCounts: {} });
   const [inspector, setInspector] = useState<UnitContextInspectorDto | undefined>();
   const [assets, setAssets] = useState<AssetTaskDto[]>([]);
+  const [quickSetup, setQuickSetup] = useState<{ open: boolean; pluginPath?: string; suggestedLocProjPath?: string }>({ open: false });
   const [showAiModal, setShowAiModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [dataOpsCfg, setDataOpsCfg] = useState<{ open: boolean; tab: 'replace' | 'clean' | 'spreadsheet' | 'workspace' | 'glossary'; pasteText: string }>({ open: false, tab: 'replace', pasteText: '' });
   const [inlineEditTrigger, setInlineEditTrigger] = useState<{ unitId: number; nonce: number } | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
-  useEffect(() => { document.documentElement.setAttribute('data-theme', theme); }, [theme]);
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try { localStorage.setItem('mt_theme', theme); } catch { /* ignore */ }
+  }, [theme]);
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable) return;
+      if (e.key === '?' && !e.ctrlKey && !e.altKey) { e.preventDefault(); setShowShortcuts((v) => !v); }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
 
   const applyLoadedState = useCallback((state: InitialStateResult, switchToPrimary: boolean) => {
+    if (state.recentProjects) setRecentProjects(state.recentProjects);
+    if (state.pendingPluginPath) {
+      setQuickSetup({ open: true, pluginPath: state.pendingPluginPath, suggestedLocProjPath: state.suggestedLocProjPath ?? undefined });
+    }
     if (!state.hasProject || !state.project) return;
     setProject(state.project);
     if (state.glossary) setGlossary(state.glossary);
@@ -77,10 +106,10 @@ export function App() {
 
   const refreshMeta = useCallback(async (switchToPrimary = false) => {
     try { applyLoadedState(await callRpc<InitialStateResult>('app.getInitialState'), switchToPrimary); }
-    catch (err) { setStatusBanner(err instanceof Error ? err.message : String(err)); }
-  }, [applyLoadedState]);
+    catch (err) { notify('error', errMsg(err)); }
+  }, [applyLoadedState, notify]);
 
-  useEffect(() => { void refreshMeta(true); }, []); // initial open only
+  useEffect(() => { void refreshMeta(true); }, []);
 
   const activeFilter: UnitQueryFilter = useMemo(() => ({
     branchSlug, offset: pageOffset, limit: pageSize,
@@ -99,31 +128,85 @@ export function App() {
     if (!project || !branchSlug) return;
     setIsLoading(true);
     try { setPage(await callRpc<UnitPageResult>('units.queryPage', activeFilter as unknown as Record<string, unknown>)); }
-    catch (err) { setStatusBanner(err instanceof Error ? err.message : String(err)); }
+    catch (err) { notify('error', errMsg(err)); }
     finally { setIsLoading(false); }
-  }, [project, branchSlug, activeFilter, searchTick]);
+  }, [project, branchSlug, activeFilter, searchTick, notify]);
 
   useEffect(() => { void refreshGrid(); }, [refreshGrid]);
   useEffect(() => {
     if (project && branchSlug && viewMode === 'assets') {
-      void callRpc<AssetTaskDto[]>('assets.list', { branchSlug }).then(setAssets).catch((e) => setStatusBanner(String(e)));
+      void callRpc<AssetTaskDto[]>('assets.list', { branchSlug }).then(setAssets).catch((e) => notify('error', errMsg(e)));
     }
-  }, [project, branchSlug, viewMode]);
+  }, [project, branchSlug, viewMode, notify]);
+
+  const handleDroppedPaths = useCallback(async (paths: string[]) => {
+    const locProj = paths.find((p) => p.toLowerCase().endsWith('.locproj'));
+    if (locProj) {
+      try {
+        applyLoadedState(await callRpc<InitialStateResult>('project.openPath', { path: locProj }), true);
+        notify('success', `Opened workspace ${locProj.split(/[\\/]/).pop()}.`);
+      } catch (e) { notify('error', errMsg(e)); }
+      return;
+    }
+    const sources = paths.filter((p) => /\.(esp|esm|esl|pex|txt)$/i.test(p));
+    if (sources.length === 0) { notify('warn', 'Drop a .esp, .esm, .esl, .pex, .txt, or .locproj file.'); return; }
+    if (!project || !branchSlug) {
+      setQuickSetup({ open: true, pluginPath: sources[0] });
+      return;
+    }
+    try {
+      const r = await callRpc<{ importedFiles: number; added: number; modified: number }>('project.importFilesByPath', { branchSlug, paths: sources });
+      notify('success', `Imported ${r.importedFiles} file(s) into ${branchSlug} (${r.added} added, ${r.modified} updated).`);
+      await Promise.all([refreshMeta(false), refreshGrid()]);
+    } catch (e) { notify('error', errMsg(e)); }
+  }, [project, branchSlug, applyLoadedState, notify, refreshMeta, refreshGrid]);
 
   useEffect(() => subscribeNotifications((method, params) => {
     if (method === 'ai.progress') {
       const p = params as { completedBatches: number; totalBatches: number; candidatesCreated: number };
-      setStatusBanner(`AI Batch: ${p.completedBatches}/${p.totalBatches} batches · ${p.candidatesCreated} candidates`);
+      notify('info', `AI Batch: ${p.completedBatches}/${p.totalBatches} batches · ${p.candidatesCreated} candidates`);
+    } else if (method === 'host.filesDropped') {
+      const p = params as { paths?: string[] };
+      if (p.paths && p.paths.length > 0) void handleDroppedPaths(p.paths);
     }
-  }), []);
+  }), [notify, handleDroppedPaths]);
 
   const refreshAll = useCallback(async () => { await Promise.all([refreshGrid(), refreshMeta(false)]); }, [refreshGrid, refreshMeta]);
   const actions = useWorkbenchActions({
-    branchSlug, selectedIds, rows: page.rows, setInspector, setStatusBanner, refreshAll,
+    branchSlug, selectedIds, rows: page.rows, setInspector, notify, refreshAll,
     openPasteModal: (pasteText) => setDataOpsCfg({ open: true, tab: 'spreadsheet', pasteText })
   });
 
+  const handleOpenAny = async () => {
+    try {
+      const r = await callRpc<PickAndOpenResult>('project.pickAndOpen');
+      if (r.cancelled) return;
+      if (r.pickedPluginPath) { setQuickSetup({ open: true, pluginPath: r.pickedPluginPath, suggestedLocProjPath: r.suggestedLocProjPath }); return; }
+      applyLoadedState(r as InitialStateResult, true);
+      if (r.project) notify('success', `Opened project '${r.project.name}'.`);
+    } catch (e) { notify('error', errMsg(e)); }
+  };
+
+  const handleOpenPlugin = async () => {
+    try {
+      const r = await callRpc<{ cancelled?: boolean; path?: string; suggestedLocProjPath?: string }>('project.pickFile', { kind: 'plugin' });
+      if (r.cancelled || !r.path) return;
+      setQuickSetup({ open: true, pluginPath: r.path, suggestedLocProjPath: r.suggestedLocProjPath });
+    } catch (e) { notify('error', errMsg(e)); }
+  };
+
+  const handleQuickImportFile = async () => {
+    if (!project || !branchSlug) return;
+    try {
+      const r = await callRpc<{ cancelled?: boolean; fileName?: string; added?: number; modified?: number }>('project.pickAndImportContainer', { branchSlug });
+      if (r.cancelled) return;
+      notify('success', `Imported ${r.fileName} (${r.added} added, ${r.modified} modified).`);
+      await refreshAll();
+    } catch (e) { notify('error', errMsg(e)); }
+  };
+
   const openContextMenu = (e: React.MouseEvent, unit?: TranslationUnitRowDto) => {
+    if (!project) return;
     const target = e.target as HTMLElement;
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
     e.preventDefault();
@@ -137,59 +220,98 @@ export function App() {
     setIdentityFilter(''); setRecordFilter(''); setSourceFilter(''); setTargetFilter(''); setPageOffset(0);
   };
 
+  const activeBranch = project?.branches.find((b) => b.branchSlug === branchSlug);
+  const srcCode = formatLocaleCode(project?.sourceLocale);
+  const dstCode = formatLocaleCode(project?.targetLocale);
+
   return (
     <div className="workbench-shell" onContextMenu={(e) => openContextMenu(e)}>
       <TopCommandStrip
         project={project} activeBranchSlug={branchSlug} viewMode={viewMode} theme={theme} isLoading={isLoading}
-        onPickProject={async () => applyLoadedState(await callRpc<InitialStateResult>('project.pickAndOpen'), true)}
+        showLeftRail={showLeftRail} showRightInspector={showRightInspector}
+        onOpenPlugin={() => void handleOpenPlugin()}
+        onPickProject={() => void handleOpenAny()}
+        onQuickImportFile={() => void handleQuickImportFile()}
         onBranchChange={(slug) => { setBranchSlug(slug); setPageOffset(0); setInspector(undefined); setSelectedIds(new Set()); }}
         onSyncBranches={async () => {
           if (!project || project.branches.length < 2) return;
-          const src = project.branches.find((b) => b.branchSlug !== branchSlug)!;
-          const dst = project.branches.find((b) => b.branchSlug === branchSlug)!;
-          const res = await callRpc<{ copiedCount: number; project: ProjectSummaryDto }>('project.propagateBranches', { sourceBranchId: src.branchId, targetBranchId: dst.branchId });
-          setProject(res.project); setStatusBanner(`Synced ${res.copiedCount} identical translations from ${src.displayName}.`); await refreshGrid();
+          try {
+            const src = project.branches.find((b) => b.branchSlug !== branchSlug)!;
+            const dst = project.branches.find((b) => b.branchSlug === branchSlug)!;
+            const res = await callRpc<{ copiedCount: number; project: ProjectSummaryDto }>('project.propagateBranches', { sourceBranchId: src.branchId, targetBranchId: dst.branchId });
+            setProject(res.project); notify('success', `Synced ${res.copiedCount} identical translations from ${src.displayName}.`); await refreshGrid();
+          } catch (e) { notify('error', errMsg(e)); }
         }}
-        onOpenDataOpsModal={() => setDataOpsCfg({ open: true, tab: 'replace', pasteText: '' })}
+        onOpenDataOpsModal={() => setDataOpsCfg({ open: true, tab: project ? 'replace' : 'workspace', pasteText: '' })}
         onOpenAiModal={() => setShowAiModal(true)}
         onRunQa={async () => {
-          const res = await callRpc<{ checkedCount: number; errors: number; warnings: number }>('qa.runBranchCheck', { branchSlug });
-          setStatusBanner(`QA complete: ${res.checkedCount} checked (${res.errors} errors, ${res.warnings} warnings).`); await refreshGrid();
+          if (!project || !branchSlug) return;
+          try {
+            const res = await callRpc<{ checkedCount: number; errors: number; warnings: number }>('qa.runBranchCheck', { branchSlug });
+            notify(res.errors > 0 ? 'warn' : 'success', `QA complete: ${res.checkedCount.toLocaleString()} checked (${res.errors} errors, ${res.warnings} warnings).`);
+            await refreshGrid();
+          } catch (e) { notify('error', errMsg(e)); }
         }}
         onOpenExportModal={() => setShowExportModal(true)}
         onToggleView={setViewMode}
+        onToggleLeftRail={() => setShowLeftRail((v) => !v)}
+        onToggleRightInspector={() => setShowRightInspector((v) => !v)}
+        onOpenShortcuts={() => setShowShortcuts(true)}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'paper' : 'dark'))}
       />
 
-      {statusBanner && (
-        <div style={{ padding: '4px 12px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border)', fontSize: 12, display: 'flex', justifyContent: 'space-between' }}>
-          <span className="grid-cell-selectable">{statusBanner}</span>
-          <button type="button" className="btn btn-sm" onClick={() => setStatusBanner('')}>Dismiss</button>
-        </div>
-      )}
-
       <div className="workspace-body">
-        {viewMode === 'assets' ? (
-          <AssetChecklistView assets={assets} onSaveAsset={async (task) => {
-            setAssets(await callRpc<AssetTaskDto[]>('assets.update', { branchSlug, ...task }));
-            setStatusBanner(`Saved asset task: ${task.relativeAssetPath}`);
-          }} />
+        {!project ? (
+          <WelcomeHub
+            recentProjects={recentProjects}
+            onOpenPlugin={() => void handleOpenPlugin()}
+            onOpenProject={() => void handleOpenAny()}
+            onCreateEmptyWorkspace={() => setDataOpsCfg({ open: true, tab: 'workspace', pasteText: '' })}
+            onOpenRecent={async (path) => {
+              try {
+                applyLoadedState(await callRpc<InitialStateResult>('project.openPath', { path }), true);
+                notify('success', 'Opened recent workspace.');
+              } catch (e) { notify('error', errMsg(e)); }
+            }}
+            onRemoveRecent={async (path) => {
+              try { setRecentProjects(await callRpc<RecentProjectEntry[]>('project.removeRecent', { path })); }
+              catch (e) { notify('error', errMsg(e)); }
+            }}
+          />
+        ) : viewMode === 'assets' ? (
+          <AssetChecklistView
+            assets={assets} sourceLocaleCode={srcCode} targetLocaleCode={dstCode}
+            onCreateAsset={async (task) => {
+              try {
+                setAssets(await callRpc<AssetTaskDto[]>('assets.create', { branchSlug, ...task }));
+                notify('success', `Added texture task: ${task.relativeAssetPath}`);
+              } catch (e) { notify('error', errMsg(e)); }
+            }}
+            onSaveAsset={async (task) => {
+              try {
+                setAssets(await callRpc<AssetTaskDto[]>('assets.update', { branchSlug, ...task }));
+                notify('success', `Saved texture task: ${task.relativeAssetPath}`);
+              } catch (e) { notify('error', errMsg(e)); }
+            }}
+          />
         ) : (
           <>
-            <LeftFilterRail
-              containers={project?.branches.find((b) => b.branchSlug === branchSlug)?.containers ?? []}
-              stateCounts={page.stateCounts} diffCounts={page.diffCounts} qaCounts={page.qaCounts} recordCounts={page.recordCounts ?? {}}
-              selectedState={selectedState} selectedDiff={selectedDiff} selectedQa={selectedQa} selectedRecordSig={selectedRecordSig}
-              selectedContainer={selectedContainer} targetPresence={targetPresence} selectedPexTier={selectedPexTier} activeFilterCount={activeFilterCount}
-              onSelectState={(v) => { setSelectedState(v); setPageOffset(0); }} onSelectDiff={(v) => { setSelectedDiff(v); setPageOffset(0); }}
-              onSelectQa={(v) => { setSelectedQa(v); setPageOffset(0); }} onSelectRecordSig={(v) => { setSelectedRecordSig(v); setPageOffset(0); }}
-              onSelectContainer={(v) => { setSelectedContainer(v); setPageOffset(0); }} onSelectTargetPresence={(v) => { setTargetPresence(v); setPageOffset(0); }}
-              onSelectPexTier={(v) => { setSelectedPexTier(v); setPageOffset(0); }} onResetFilters={resetFilters}
-            />
+            {showLeftRail && (
+              <LeftFilterRail
+                containers={activeBranch?.containers ?? []}
+                stateCounts={page.stateCounts} diffCounts={page.diffCounts} qaCounts={page.qaCounts} recordCounts={page.recordCounts ?? {}}
+                selectedState={selectedState} selectedDiff={selectedDiff} selectedQa={selectedQa} selectedRecordSig={selectedRecordSig}
+                selectedContainer={selectedContainer} targetPresence={targetPresence} selectedPexTier={selectedPexTier} activeFilterCount={activeFilterCount}
+                onSelectState={(v) => { setSelectedState(v); setPageOffset(0); }} onSelectDiff={(v) => { setSelectedDiff(v); setPageOffset(0); }}
+                onSelectQa={(v) => { setSelectedQa(v); setPageOffset(0); }} onSelectRecordSig={(v) => { setSelectedRecordSig(v); setPageOffset(0); }}
+                onSelectContainer={(v) => { setSelectedContainer(v); setPageOffset(0); }} onSelectTargetPresence={(v) => { setTargetPresence(v); setPageOffset(0); }}
+                onSelectPexTier={(v) => { setSelectedPexTier(v); setPageOffset(0); }} onResetFilters={resetFilters}
+              />
+            )}
             <main className="center-pane">
               <VirtualizedUnitGrid
-                rows={page.rows} totalMatched={page.totalMatched} selectedUnitId={inspector?.unit.unitId} selectedIds={selectedIds}
-                inlineEditTrigger={inlineEditTrigger}
+                rows={page.rows} totalMatched={page.totalMatched} activeFilterCount={activeFilterCount} sourceLocaleCode={srcCode}
+                selectedUnitId={inspector?.unit.unitId} selectedIds={selectedIds} inlineEditTrigger={inlineEditTrigger}
                 searchQuery={searchQuery} searchMode={searchMode} searchScope={searchScope} caseSensitive={caseSensitive}
                 identityFilter={identityFilter} recordFilter={recordFilter} sourceFilter={sourceFilter} targetFilter={targetFilter}
                 sortField={sortField} sortDirection={sortDirection} pageOffset={pageOffset} pageSize={pageSize}
@@ -209,6 +331,8 @@ export function App() {
                 onSelectRange={(ids, add) => setSelectedIds((prev) => { const n = add ? new Set(prev) : new Set<number>(); ids.forEach((id) => n.add(id)); return n; })}
                 onToggleCheckPage={() => setSelectedIds((prev) => { const n = new Set(prev); const all = page.rows.every((r) => n.has(r.unitId)); page.rows.forEach((r) => (all ? n.delete(r.unitId) : n.add(r.unitId))); return n; })}
                 onClearSelection={() => setSelectedIds(new Set())}
+                onResetFilters={resetFilters}
+                onQuickImportFile={() => void handleQuickImportFile()}
                 onOpenDataOps={() => setDataOpsCfg({ open: true, tab: 'replace', pasteText: '' })}
                 onInlineSave={(u, txt, app) => actions.saveUnit(u.unitId, txt, u.reviewerComment, app)}
                 onCopySourceApprove={actions.copySourceApproveUnits}
@@ -221,20 +345,26 @@ export function App() {
                 onPageChange={setPageOffset}
                 onPageSizeChange={(sz) => { setPageSize(sz); setPageOffset(0); }}
               />
-              <ProtectedTagEditor unit={inspector?.unit} onSave={actions.saveUnit} onSetState={actions.setHitlState} />
+              <ProtectedTagEditor unit={inspector?.unit} sourceLocaleCode={srcCode} targetLocaleCode={dstCode} onSave={actions.saveUnit} onSetState={actions.setHitlState} />
             </main>
-            <RightInspectorPane
-              inspector={inspector}
-              onApplyTm={(unitId, text) => actions.saveUnit(unitId, text, inspector?.unit.reviewerComment ?? '', false)}
-              onResolveCandidate={async (candidateId, accept, approve) => {
-                await callRpc('ai.resolveCandidate', { branchSlug, candidateId, accept, approveImmediately: approve });
-                if (inspector) await actions.reloadInspector(inspector.unit.unitId);
-                await refreshAll();
-              }}
-            />
+            {showRightInspector && (
+              <RightInspectorPane
+                inspector={inspector}
+                onApplyTm={(unitId, text) => actions.saveUnit(unitId, text, inspector?.unit.reviewerComment ?? '', false)}
+                onResolveCandidate={async (candidateId, accept, approve) => {
+                  try {
+                    await callRpc('ai.resolveCandidate', { branchSlug, candidateId, accept, approveImmediately: approve });
+                    if (inspector) await actions.reloadInspector(inspector.unit.unitId);
+                    await refreshAll();
+                  } catch (e) { notify('error', errMsg(e)); }
+                }}
+              />
+            )}
           </>
         )}
       </div>
+
+      <ToastStack toasts={toasts} onDismiss={dismiss} />
 
       <WorkbenchContextMenu
         menu={contextMenu} selectedCount={selectedIds.size} onClose={() => setContextMenu(null)}
@@ -247,6 +377,19 @@ export function App() {
         onPasteTsv={() => void actions.pasteFromClipboard()}
       />
 
+      {quickSetup.open && (
+        <QuickPluginSetupModal
+          initialPluginPath={quickSetup.pluginPath}
+          initialSuggestedLocProjPath={quickSetup.suggestedLocProjPath}
+          onClose={() => setQuickSetup({ open: false })}
+          onCreated={(state, summary) => {
+            setQuickSetup({ open: false });
+            applyLoadedState(state, true);
+            notify('success', summary);
+          }}
+        />
+      )}
+
       {dataOpsCfg.open && (
         <DataOperationsModal
           branchSlug={branchSlug} project={project} glossary={glossary} selectedIds={Array.from(selectedIds)} activeFilter={activeFilter}
@@ -254,7 +397,7 @@ export function App() {
           onClose={() => setDataOpsCfg({ open: false, tab: 'replace', pasteText: '' })}
           onGlossaryUpdated={setGlossary}
           onDataChanged={async (msg, projChanged, openedNew) => {
-            setStatusBanner(msg);
+            notify('success', msg);
             if (projChanged) await refreshMeta(Boolean(openedNew));
             await refreshGrid();
             if (inspector) await actions.reloadInspector(inspector.unit.unitId);
@@ -262,28 +405,38 @@ export function App() {
         />
       )}
 
-      {showAiModal && (
+      {showAiModal && project && (
         <AiConnectionModal
-          branchSlug={branchSlug} onClose={() => setShowAiModal(false)}
+          branchSlug={branchSlug}
+          sourceLocale={project.sourceLocale}
+          targetLocale={project.targetLocale}
+          availableRecordSigs={Object.keys(page.recordCounts ?? {}).sort()}
+          onClose={() => setShowAiModal(false)}
           onPreflight={(cfg) => callRpc<AiPreflightEstimate>('ai.preflightEstimate', cfg)}
           onStartBatch={async (cfg) => {
             const res = await callRpc<{ jobId: string; candidatesStored: number }>('ai.startBatch', cfg);
-            setStatusBanner(`AI Job ${res.jobId} stored ${res.candidatesStored} candidates for human review.`);
+            notify('success', `AI Job ${res.jobId} stored ${res.candidatesStored} candidates for human review.`);
             await refreshGrid();
             if (inspector) await actions.reloadInspector(inspector.unit.unitId);
           }}
         />
       )}
 
-      {showExportModal && (
+      {showExportModal && project && (
         <ExportPackageModal
-          branchSlug={branchSlug} onClose={() => setShowExportModal(false)}
+          branchSlug={branchSlug}
+          approvedUnits={activeBranch?.approvedUnits ?? 0}
+          translatedUnits={activeBranch?.translatedUnits ?? 0}
+          onClose={() => setShowExportModal(false)}
           onExport={async (profile, outputDir) => {
-            await callRpc('export.buildPackage', { branchSlug, profile, outputDir });
-            setStatusBanner(`Exported ${profile} build to ${outputDir}`);
+            const res = await callRpc<ExportBuildResultDto>('export.buildPackage', { branchSlug, profile, outputDir });
+            notify('success', `Exported ${res.exportedCount.toLocaleString()} entries to ${res.outputDir}`);
+            return res;
           }}
         />
       )}
+
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
     </div>
   );
 }
