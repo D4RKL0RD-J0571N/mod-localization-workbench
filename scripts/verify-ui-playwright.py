@@ -71,7 +71,7 @@ MOCK_BRIDGE_JS = r"""
       unitId: 102, stableUnitKey: 'SampleMod.esp:000D65|BOOK|DESC|0', formKey: 'SampleMod.esp:000D65',
       recordSig: 'BOOK', edid: 'SM_Journal_01', subrecordSig: 'DESC', subrecordIndex: 0,
       stringTableKind: 'none', pexSafetyTier: 'na',
-      sourceText: '<font face="$HandwrittenFont">Day 4: Camped near <Global=GameDay> Watch.</font>',
+      sourceText: '<p align="center"><font face="$HandwrittenFont" size="24">Mountain Journal</font></p><img src="img://Textures/Interface/Books/Illuminated_Letters/D_letter.png" width="64" height="64"><font face="$HandwrittenFont">ay 4: Camped near <Global=GameDay> Watch.</font>[pagebreak]<font face="$HandwrittenFont">Day 5: Reached the high summit pass before dawn.</font>',
       targetText: 'Día 4: Acampamos cerca de la atalaya.', hitlState: 'needsReview', diffStatus: 'sourceModified',
       previousSourceText: '<font face="$HandwrittenFont">Day 3: Camped near Watch.</font>',
       qaSeverity: 'error', qaReportJson: JSON.stringify([
@@ -332,6 +332,27 @@ MOCK_BRIDGE_JS = r"""
           sampleRows.forEach((r) => { r.rereadingText = ''; });
           return respond(id, { cleared: true });
         }
+        if (method === 'audio.resolveUnitVoice') {
+          const silentWavB64 = 'UklGRjQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA';
+          return respond(id, {
+            found: true,
+            playable: true,
+            sourceKind: 'bsa',
+            virtualPath: 'sound\\voice\\SampleMod.esp\\FemaleYoungEager\\SM_IntroGreet01_00000D62_1.fuz',
+            archiveName: 'SampleMod.bsa',
+            originalFormat: 'FUZ',
+            hasLipSync: true,
+            durationMs: 4200,
+            sampleRate: 22050,
+            channels: 1,
+            decoderBackend: 'Windows-MediaFoundation',
+            waveformPeaks: Array.from({ length: 36 }, (_, i) => Number((0.2 + 0.75 * Math.abs(Math.sin(i * 0.45))).toFixed(2))),
+            audioDataUrl: `data:audio/wav;base64,${silentWavB64}`
+          });
+        }
+        if (method === 'audio.pickVoiceRoot') {
+          return respond(id, { cancelled: false, addedRoot: 'Skyrim/Data', voiceSearchRoots: ['Skyrim/Data'] });
+        }
         return respond(id, { ok: true });
       }
     }
@@ -451,6 +472,35 @@ def run_suite(url: str, shots_dir: Path | None) -> None:
             save_shot(page, shots_dir, f"after_03_loaded_dark_{tag}.png")
 
             if tag == "1560":
+                # Phase 4B: Dialogue Voice Audio Player on INFO row 1 (SM_IntroGreet01)
+                assert page.locator("[data-testid='dialogue-audio-player']").is_visible()
+                assert page.locator("[data-testid='dialogue-audio-player'] .voice-bar").count() == 36
+                assert page.locator("[data-testid='dialogue-audio-player']").get_by_text("FUZ", exact=True).is_visible()
+                assert page.locator("[data-testid='dialogue-audio-player']").get_by_text("LIP", exact=True).is_visible()
+                page.locator("[data-testid='dialogue-audio-player']").get_by_role("button", name="1x").click()
+                page.wait_for_timeout(80)
+                assert page.locator("[data-testid='dialogue-audio-player']").get_by_role("button", name="1.25x").is_visible()
+                save_shot(page, shots_dir, "after_v3_01_dialogue_audio_1560.png")
+
+                # Phase 4B: Rich Skyrim Book Preview on BOOK:DESC row 2 (SM_Journal_01)
+                page.locator(".grid-row").nth(1).click()
+                page.wait_for_timeout(200)
+                page.locator(".editor-dock").get_by_role("button", name="Book", exact=True).click()
+                page.wait_for_timeout(200)
+                assert page.locator("[data-testid='book-preview-panel']").is_visible()
+                assert page.locator(".book-dropcap", has_text="D").is_visible()
+                assert page.locator("[data-testid='book-parity-warning']").is_visible()
+                save_shot(page, shots_dir, "after_v3_02_book_preview_1560.png")
+                page.locator("[data-testid='book-preview-panel']").get_by_role("button", name="Next").click()
+                page.wait_for_timeout(120)
+                assert page.locator("[data-testid='book-preview-panel']").get_by_text("Day 5: Reached the high summit pass").is_visible()
+
+                # Return to row 1 for remaining Phase 1/2 checks
+                page.locator(".grid-row").first.click()
+                page.wait_for_timeout(200)
+                page.locator(".dv-tab", has_text="Context & Audit").click()
+                page.wait_for_timeout(120)
+
                 # Verify Dockview panels + N5 SubSegmentHintBar chips + Dictionaries dock tab + session persistence
                 assert page.locator(".workbench-dockview").is_visible()
                 assert page.locator("[data-testid='n5-hint-strip']").is_visible()

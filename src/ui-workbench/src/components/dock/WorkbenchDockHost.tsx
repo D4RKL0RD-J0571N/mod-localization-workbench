@@ -18,7 +18,8 @@ export const PANEL_IDS = {
   editor: 'tag-editor',
   inspector: 'context-inspector',
   dictionaries: 'dictionary-panel',
-  consistency: 'consistency-panel'
+  consistency: 'consistency-panel',
+  bookPreview: 'book-preview'
 } as const;
 
 function FiltersDockPanel(_props: IDockviewPanelProps) {
@@ -45,13 +46,18 @@ function ConsistencyDockPanel(_props: IDockviewPanelProps) {
   return <div className="dock-panel-fill">{useDockPanelRenderers().renderConsistency()}</div>;
 }
 
+function BookPreviewDockPanel(_props: IDockviewPanelProps) {
+  return <div className="dock-panel-fill">{useDockPanelRenderers().renderBookPreview()}</div>;
+}
+
 const DOCK_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   [PANEL_IDS.filters]: FiltersDockPanel,
   [PANEL_IDS.grid]: GridDockPanel,
   [PANEL_IDS.editor]: EditorDockPanel,
   [PANEL_IDS.inspector]: InspectorDockPanel,
   [PANEL_IDS.dictionaries]: DictionariesDockPanel,
-  [PANEL_IDS.consistency]: ConsistencyDockPanel
+  [PANEL_IDS.consistency]: ConsistencyDockPanel,
+  [PANEL_IDS.bookPreview]: BookPreviewDockPanel
 };
 
 function buildPerspectiveLayout(api: DockviewApi, perspective: PerspectiveId, t: (k: TranslationKey) => string): void {
@@ -96,6 +102,12 @@ function buildPerspectiveLayout(api: DockviewApi, perspective: PerspectiveId, t:
     title: t('dock.consistency'),
     position: { referencePanel: PANEL_IDS.inspector, direction: 'within' }
   });
+  api.addPanel({
+    id: PANEL_IDS.bookPreview,
+    component: PANEL_IDS.bookPreview,
+    title: t('dock.bookPreview'),
+    position: { referencePanel: PANEL_IDS.inspector, direction: 'within' }
+  });
 
   if (perspective === 'multi-mod') api.getPanel(PANEL_IDS.dictionaries)?.api.setActive();
   else if (perspective === 'consistency-rules') api.getPanel(PANEL_IDS.consistency)?.api.setActive();
@@ -112,6 +124,7 @@ interface WorkbenchDockHostProps {
   showLeftRail: boolean;
   showRightInspector: boolean;
   resetNonce: number;
+  focusPanelRequest?: { panelId: string; nonce: number } | null;
   onLayoutChange: (layout: SerializedDockview) => void;
   onSyncPaneVisibility?: (leftVisible: boolean, rightVisible: boolean) => void;
 }
@@ -142,6 +155,14 @@ export function WorkbenchDockHost(props: WorkbenchDockHostProps) {
             position: { referencePanel: PANEL_IDS.inspector, direction: 'within' }
           });
         }
+        if (restored && !api.getPanel(PANEL_IDS.bookPreview) && api.getPanel(PANEL_IDS.inspector)) {
+          api.addPanel({
+            id: PANEL_IDS.bookPreview,
+            component: PANEL_IDS.bookPreview,
+            title: t('dock.bookPreview'),
+            position: { referencePanel: PANEL_IDS.inspector, direction: 'within' }
+          });
+        }
       } catch {
         restored = false;
       }
@@ -155,7 +176,7 @@ export function WorkbenchDockHost(props: WorkbenchDockHostProps) {
       props.onLayoutChange(api.toJSON());
       props.onSyncPaneVisibility?.(
         Boolean(api.getPanel(PANEL_IDS.filters)),
-        Boolean(api.getPanel(PANEL_IDS.inspector) || api.getPanel(PANEL_IDS.dictionaries) || api.getPanel(PANEL_IDS.consistency))
+        Boolean(api.getPanel(PANEL_IDS.inspector) || api.getPanel(PANEL_IDS.dictionaries) || api.getPanel(PANEL_IDS.consistency) || api.getPanel(PANEL_IDS.bookPreview))
       );
     });
   };
@@ -169,7 +190,30 @@ export function WorkbenchDockHost(props: WorkbenchDockHostProps) {
     api.getPanel(PANEL_IDS.inspector)?.api.setTitle(t('dock.inspector'));
     api.getPanel(PANEL_IDS.dictionaries)?.api.setTitle(t('dock.dictionaries'));
     api.getPanel(PANEL_IDS.consistency)?.api.setTitle(t('dock.consistency'));
+    api.getPanel(PANEL_IDS.bookPreview)?.api.setTitle(t('dock.bookPreview'));
   }, [t]);
+
+  useEffect(() => {
+    const req = props.focusPanelRequest;
+    const api = apiRef.current;
+    if (!req || !api) return;
+    const existing = api.getPanel(req.panelId);
+    if (existing) {
+      existing.api.setActive();
+      return;
+    }
+    if (req.panelId === PANEL_IDS.bookPreview) {
+      const refPanel = api.getPanel(PANEL_IDS.inspector) ?? api.getPanel(PANEL_IDS.grid);
+      api.addPanel({
+        id: PANEL_IDS.bookPreview,
+        component: PANEL_IDS.bookPreview,
+        title: t('dock.bookPreview'),
+        position: refPanel ? { referencePanel: refPanel.id, direction: refPanel.id === PANEL_IDS.inspector ? 'within' : 'right' } : undefined,
+        initialWidth: 380
+      });
+      api.getPanel(PANEL_IDS.bookPreview)?.api.setActive();
+    }
+  }, [props.focusPanelRequest, t]);
 
   useEffect(() => {
     if (props.resetNonce === lastResetRef.current && props.perspectiveNonce === lastPerspNonceRef.current) return;
@@ -204,7 +248,8 @@ export function WorkbenchDockHost(props: WorkbenchDockHostProps) {
     const insp = api.getPanel(PANEL_IDS.inspector);
     const dict = api.getPanel(PANEL_IDS.dictionaries);
     const cons = api.getPanel(PANEL_IDS.consistency);
-    if (props.showRightInspector && !insp && !dict && !cons) {
+    const book = api.getPanel(PANEL_IDS.bookPreview);
+    if (props.showRightInspector && !insp && !dict && !cons && !book) {
       const refId = api.getPanel(PANEL_IDS.grid) ? PANEL_IDS.grid : undefined;
       api.addPanel({
         id: PANEL_IDS.inspector, component: PANEL_IDS.inspector, title: t('dock.inspector'),
@@ -212,11 +257,13 @@ export function WorkbenchDockHost(props: WorkbenchDockHostProps) {
       });
       api.addPanel({ id: PANEL_IDS.dictionaries, component: PANEL_IDS.dictionaries, title: t('dock.dictionaries'), position: { referencePanel: PANEL_IDS.inspector, direction: 'within' } });
       api.addPanel({ id: PANEL_IDS.consistency, component: PANEL_IDS.consistency, title: t('dock.consistency'), position: { referencePanel: PANEL_IDS.inspector, direction: 'within' } });
+      api.addPanel({ id: PANEL_IDS.bookPreview, component: PANEL_IDS.bookPreview, title: t('dock.bookPreview'), position: { referencePanel: PANEL_IDS.inspector, direction: 'within' } });
       api.getPanel(PANEL_IDS.inspector)?.api.setActive();
     } else if (!props.showRightInspector) {
       if (insp) api.removePanel(insp);
       if (dict) api.removePanel(dict);
       if (cons) api.removePanel(cons);
+      if (book) api.removePanel(book);
     }
   }, [props.showRightInspector, t]);
 

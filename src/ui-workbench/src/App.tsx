@@ -27,8 +27,9 @@ import { DictionaryManagerPanel } from './components/dictionaries/DictionaryMana
 import { ConsistencyAndMatrixPanel } from './components/phase2/ConsistencyAndMatrixPanel';
 import { BsaBrowserModal } from './components/phase2/BsaBrowserModal';
 import { PopoutPanelHost } from './components/phase2/PopoutPanelHost';
+import { BookPreviewPanel } from './components/phase4/BookPreviewPanel';
 import { DockPanelProvider } from './components/dock/DockPanelContext';
-import { WorkbenchDockHost } from './components/dock/WorkbenchDockHost';
+import { PANEL_IDS, WorkbenchDockHost } from './components/dock/WorkbenchDockHost';
 import { AssetChecklistView } from './components/AssetChecklistView';
 import { DataOperationsModal } from './components/DataOperationsModal';
 import { AiConnectionModal, ExportPackageModal } from './components/Modals';
@@ -98,6 +99,8 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
   const [perspective, setPerspective] = useState<PerspectiveId>('fast-translation');
   const [perspectiveNonce, setPerspectiveNonce] = useState(0);
   const [dockResetNonce, setDockResetNonce] = useState(0);
+  const [focusPanelReq, setFocusPanelReq] = useState<{ panelId: string; nonce: number } | null>(null);
+  const [liveDraft, setLiveDraft] = useState<{ unitId: number; text: string } | null>(null);
   const [bsaModal, setBsaModal] = useState<{ open: boolean; archivePath?: string }>({ open: false });
 
   const [selectedState, setSelectedState] = useState<HitlState | 'all'>('all');
@@ -444,6 +447,11 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
         unit={inspector?.unit} sourceLocaleCode={srcCode} targetLocaleCode={dstCode}
         defaultAutoPropagate={settings.defaultAutoPropagate}
         dictionaryMatch={dictionaryMatch}
+        onDraftChange={(unitId, text) => setLiveDraft((prev) => (prev && prev.unitId === unitId && prev.text === text ? prev : { unitId, text }))}
+        onOpenBookPreview={() => {
+          setShowRightInspector(true);
+          setFocusPanelReq({ panelId: PANEL_IDS.bookPreview, nonce: Date.now() });
+        }}
         onLoadRereading={async () => {
           if (!branchSlug) return;
           try {
@@ -477,7 +485,13 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
     ),
     renderInspector: () => (
       <RightInspectorPane
+        branchSlug={branchSlug}
         inspector={inspector}
+        onOpenBookPreview={() => {
+          setShowRightInspector(true);
+          setFocusPanelReq({ panelId: PANEL_IDS.bookPreview, nonce: Date.now() });
+        }}
+        onNotify={notify}
         onApplyTm={(unitId, text) => actions.saveUnit(unitId, text, inspector?.unit.reviewerComment ?? '', false)}
         onResolveCandidate={async (candidateId, accept, approve) => {
           try {
@@ -508,6 +522,14 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
           await refreshAll();
           if (inspector) await actions.reloadInspector(inspector.unit.unitId);
         }}
+      />
+    ),
+    renderBookPreview: () => (
+      <BookPreviewPanel
+        unit={inspector?.unit}
+        liveTargetText={liveDraft && inspector && liveDraft.unitId === inspector.unit.unitId ? liveDraft.text : undefined}
+        sourceLocaleCode={srcCode}
+        targetLocaleCode={dstCode}
       />
     )
   };
@@ -619,6 +641,7 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
               showLeftRail={showLeftRail}
               showRightInspector={showRightInspector}
               resetNonce={dockResetNonce}
+              focusPanelRequest={focusPanelReq}
               onLayoutChange={(layout) => session.scheduleSave({ dockviewLayout: layout })}
               onSyncPaneVisibility={(l, r) => { setShowLeftRail(l); setShowRightInspector(r); }}
             />

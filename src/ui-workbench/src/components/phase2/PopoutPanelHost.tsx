@@ -31,6 +31,7 @@ export function PopoutPanelHost({ panelId }: { panelId: string }) {
       <div className="workspace-body">
         <div className="dock-panel-fill">
           <RightInspectorPane
+            branchSlug={shared?.branchSlug}
             inspector={shared?.inspector}
             onApplyTm={async (unitId, text) => {
               if (!shared?.branchSlug) return;

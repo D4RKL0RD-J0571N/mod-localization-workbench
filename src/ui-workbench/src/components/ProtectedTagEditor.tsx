@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorState } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, MatchDecorator, ViewPlugin, ViewUpdate, WidgetType, keymap } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { Check, CheckSquare, Copy, Eraser, Flag, Lock, Save, Sparkles, Unlock } from 'lucide-react';
+import { BookOpen, Check, CheckSquare, Copy, Eraser, Flag, Lock, Save, Sparkles, Unlock } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import type { CascadeMatchResult, HitlState, TranslationUnitRowDto } from '../types/workbench';
+import { isBookLikeUnit } from '../utils/skyrimBookMarkup';
 import { CopyableValue } from './CopyableValue';
 import { SubSegmentHintBar } from './dictionaries/SubSegmentHintBar';
 
@@ -14,6 +15,8 @@ interface ProtectedTagEditorProps {
   targetLocaleCode: string;
   defaultAutoPropagate?: boolean;
   dictionaryMatch?: CascadeMatchResult | null;
+  onDraftChange?: (unitId: number, draftText: string) => void;
+  onOpenBookPreview?: () => void;
   onLoadRereading?: () => void;
   onClearRereading?: () => void;
   onAdoptRereading?: (unitId: number, approve: boolean) => Promise<void>;
@@ -56,7 +59,7 @@ function setEditorContent(view: EditorView | null, nextText: string): void {
 }
 
 /** Dual-pane source/target editor protecting Bethesda engine tokens via atomic CodeMirror widgets. */
-export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, defaultAutoPropagate, dictionaryMatch, onLoadRereading, onClearRereading, onAdoptRereading, onSave, onSetState }: ProtectedTagEditorProps) {
+export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, defaultAutoPropagate, dictionaryMatch, onDraftChange, onOpenBookPreview, onLoadRereading, onClearRereading, onAdoptRereading, onSave, onSetState }: ProtectedTagEditorProps) {
   const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -75,6 +78,10 @@ export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, d
     setComment(unit?.reviewerComment ?? '');
     setEditorContent(viewRef.current, unit?.targetText ?? '');
   }, [unit?.unitId, unit?.targetText, unit?.reviewerComment]);
+
+  useEffect(() => {
+    if (unit && onDraftChange) onDraftChange(unit.unitId, draft);
+  }, [unit?.unitId, draft, onDraftChange]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -151,6 +158,11 @@ export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, d
           {onLoadRereading && (
             <button type="button" className="btn btn-sm" onClick={onLoadRereading} title="Load comparison translation (.esp/.json DSD/.tsv/.locproj)">
               {t('reread.load')}
+            </button>
+          )}
+          {onOpenBookPreview && isBookLikeUnit(unit.recordSig, unit.subrecordSig, unit.sourceText) && (
+            <button type="button" className="btn btn-sm" onClick={onOpenBookPreview} title={t('dock.bookPreview')}>
+              <BookOpen size={12} /> {t('book.button')}
             </button>
           )}
         </div>

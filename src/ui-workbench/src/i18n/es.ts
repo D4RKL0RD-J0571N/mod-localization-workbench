@@ -238,5 +238,29 @@ export const ES_STRINGS: Record<TranslationKey, string> = {
   'audit.clean': 'Cero conflictos de consistencia detectados entre archivos.',
   'matrix.preview': 'Vista Previa',
   'matrix.apply': 'Aplicar Matriz',
-  'matrix.addRule': 'Añadir Regla'
+  'matrix.addRule': 'Añadir Regla',
+
+  // Fase 4B: Previsualizador de Libros y Reproductor de Voz
+  'dock.bookPreview': 'Vista de Libro',
+  'book.button': 'Libro',
+  'book.emptyUnit': 'Selecciona un registro BOOK:DESC o NOTE para previsualizar el pergamino de Skyrim.',
+  'book.nonBookHint': 'Vista previa de texto',
+  'book.modeCompare': 'Comparar',
+  'book.singlePage': 'Cambiar a página simple',
+  'book.twoPageSpread': 'Cambiar a doble página',
+  'book.prevPage': 'Ant.',
+  'book.nextPage': 'Sig.',
+  'book.page': 'Página',
+  'book.pages': 'Páginas',
+  'book.blankPage': '(Página en blanco)',
+  'book.untranslatedPage': 'Sin traducir aún — escribe en el editor para ver el resultado en vivo.',
+  'book.pageMismatch': 'Desajuste de páginas: Origen tiene {src} pág., Destino tiene {dst} (etiquetas [pagebreak]).',
+  'audio.title': 'Audio de Voz',
+  'audio.voiceFolder': 'Carpeta Voz',
+  'audio.pickFolderTitle': 'Añadir carpeta Skyrim Data/ o del mod con sound\\voice\\ o archivos .BSA',
+  'audio.openFileTitle': 'Abrir manualmente un archivo .FUZ, .WAV o .XWM',
+  'audio.refresh': 'Reescanear audios de voz',
+  'audio.loop': 'Repetir línea de voz',
+  'audio.loading': 'Buscando audio de voz en carpetas y archivos .BSA...',
+  'audio.notFound': 'No se encontró el archivo de voz. Añade la carpeta Data/ del mod o juego para escucharlo.'
 };

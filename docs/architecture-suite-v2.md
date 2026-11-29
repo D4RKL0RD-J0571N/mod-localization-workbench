@@ -1,6 +1,6 @@
 # Mod Localization Workbench — Suite v2 Technical Architecture Specification
 
-> **Status:** Phase 0 Approved (Audit-Hardened) — Entering Phase 1 Implementation  
+> **Status:** Phases 0–3 Shipped (`v0.2.0`) + Phase 4B Multimedia Utilities Implemented (`Book Preview` & `.FUZ/.XWM/.WAV` Dialogue Voice Player)  
 > **Navigation:** [Project README](../README.md) · [Core Architecture](architecture.md) · [SQLite `.locproj` Schema](database-schema.md) · [Binary Formats](binary-formats-and-contracts.md) · [Translating the App](translating-the-app.md)
 
 ---

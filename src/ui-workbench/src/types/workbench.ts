@@ -495,3 +495,22 @@ export interface BsaEntryDto {
   extension: string;
   importable: boolean;
 }
+
+export interface VoiceAudioResultDto {
+  found: boolean;
+  playable?: boolean;
+  error?: string;
+  sourceKind?: 'loose' | 'bsa';
+  virtualPath?: string;
+  archiveName?: string | null;
+  originalFormat?: string;
+  hasLipSync?: boolean;
+  durationMs?: number;
+  sampleRate?: number;
+  channels?: number;
+  decoderBackend?: string;
+  waveformPeaks?: number[];
+  audioDataUrl?: string;
+  searchedRootsCount?: number;
+  expectedHint?: string;
+}

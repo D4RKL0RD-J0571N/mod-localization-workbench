@@ -1,27 +1,68 @@
-import { useState } from 'react';
-import { Check, Sparkles, User, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BookOpen, Check, Sparkles, User, X } from 'lucide-react';
 import type { UnitContextInspectorDto } from '../types/workbench';
+import { isBookLikeUnit } from '../utils/skyrimBookMarkup';
 import { CopyableValue } from './CopyableValue';
+import { DialogueAudioPlayer } from './phase4/DialogueAudioPlayer';
 
 interface RightInspectorPaneProps {
+  branchSlug?: string;
   inspector?: UnitContextInspectorDto;
   onApplyTm: (unitId: number, targetText: string) => Promise<void>;
   onResolveCandidate: (candidateId: number, accept: boolean, approve: boolean) => Promise<void>;
+  onOpenBookPreview?: () => void;
+  onNotify?: (kind: 'info' | 'success' | 'warn' | 'error', msg: string) => void;
 }
 
-function ContextTab({ inspector }: { inspector: UnitContextInspectorDto }) {
+function ContextTab({
+  branchSlug,
+  inspector,
+  onOpenBookPreview,
+  onNotify
+}: {
+  branchSlug?: string;
+  inspector: UnitContextInspectorDto;
+  onOpenBookPreview?: () => void;
+  onNotify?: (kind: 'info' | 'success' | 'warn' | 'error', msg: string) => void;
+}) {
   const u = inspector.unit;
-  const estSec = u.fuzDurationMs && u.fuzDurationMs > 0 ? u.fuzDurationMs / 1000 : Math.max(2.0, u.sourceText.length / 15.0);
-  const cps = (u.targetText.length / estSec).toFixed(1);
+  const [liveAudioMs, setLiveAudioMs] = useState<number | null>(null);
+  useEffect(() => { setLiveAudioMs(null); }, [u.unitId]);
+
+  const effectiveMs = liveAudioMs ?? (u.fuzDurationMs && u.fuzDurationMs > 0 ? u.fuzDurationMs : null);
+  const estSec = effectiveMs ? effectiveMs / 1000 : Math.max(2.0, u.sourceText.length / 15.0);
+  const cpsNum = u.targetText.length / estSec;
+  const cps = cpsNum.toFixed(1);
+  const cpsPillClass = cpsNum > 22 ? 'pill-qa-error' : cpsNum > 17 ? 'pill-needsreview' : 'pill-approved';
+  const showBookJump = Boolean(onOpenBookPreview) && isBookLikeUnit(u.recordSig, u.subrecordSig, u.sourceText);
 
   return (
     <>
+      {showBookJump && (
+        <div className="card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div style={{ fontSize: 12 }}>
+            <strong>{u.recordSig}:{u.subrecordSig}</strong> · Skyrim Book / Note Markup
+          </div>
+          <button type="button" className="btn btn-sm btn-primary" onClick={onOpenBookPreview}>
+            <BookOpen size={12} /> Book Preview
+          </button>
+        </div>
+      )}
+      {u.recordSig === 'INFO' && branchSlug && (
+        <DialogueAudioPlayer
+          branchSlug={branchSlug}
+          unit={u}
+          onDurationResolved={setLiveAudioMs}
+          onNotify={onNotify}
+        />
+      )}
       {inspector.speaker && (
         <div className="card">
           <div className="section-label">Speaker NPC</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
             <User size={14} /> <CopyableValue value={inspector.speaker.displayName || inspector.speaker.edid} mono={false} />
             <span className="pill pill-humanedited">{inspector.speaker.gender}</span>
+            {inspector.speaker.voiceType && <span className="pill pill-untranslated mono">{inspector.speaker.voiceType}</span>}
           </div>
           <div className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <CopyableValue value={inspector.speaker.formKey} />
@@ -40,7 +81,10 @@ function ContextTab({ inspector }: { inspector: UnitContextInspectorDto }) {
       {u.recordSig === 'INFO' && (
         <div className="card">
           <div className="section-label">Subtitle Pacing</div>
-          <div className="mono" style={{ fontSize: 12 }}>{cps} chars/sec ({estSec.toFixed(1)}s {u.fuzDurationMs ? '.FUZ' : 'Fuz Ro D-oh silent'})</div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <span className="mono" style={{ fontSize: 12 }}>{cps} chars/sec ({estSec.toFixed(1)}s {effectiveMs ? '.FUZ' : 'Fuz Ro D-oh silent'})</span>
+            <span className={`pill ${cpsPillClass} mono`}>{cpsNum > 22 ? 'FAST' : cpsNum > 17 ? 'TIGHT' : 'OK'}</span>
+          </div>
         </div>
       )}
       {inspector.callSiteNote && (
@@ -133,8 +177,8 @@ function QaAndAuditTab({ inspector, qaIssues }: {
   );
 }
 
-/** Right-hand relational context, AI candidate review, fuzzy TM, and audit inspector pane. */
-export function RightInspectorPane({ inspector, onApplyTm, onResolveCandidate }: RightInspectorPaneProps) {
+/** Right-hand relational context, voice audio player, AI candidate review, fuzzy TM, and audit inspector pane. */
+export function RightInspectorPane({ branchSlug, inspector, onApplyTm, onResolveCandidate, onOpenBookPreview, onNotify }: RightInspectorPaneProps) {
   const [tab, setTab] = useState<'context' | 'tm' | 'qa'>('context');
   if (!inspector) {
     return (
@@ -158,7 +202,7 @@ export function RightInspectorPane({ inspector, onApplyTm, onResolveCandidate }:
         <button type="button" className={`tab-btn ${tab === 'qa' ? 'active' : ''}`} onClick={() => setTab('qa')}>QA &amp; Audit ({qaIssues.length})</button>
       </div>
       <div className="inspector-body">
-        {tab === 'context' && <ContextTab inspector={inspector} />}
+        {tab === 'context' && <ContextTab branchSlug={branchSlug} inspector={inspector} onOpenBookPreview={onOpenBookPreview} onNotify={onNotify} />}
         {tab === 'tm' && <TmAndAiTab inspector={inspector} onApplyTm={onApplyTm} onResolveCandidate={onResolveCandidate} />}
         {tab === 'qa' && <QaAndAuditTab inspector={inspector} qaIssues={qaIssues} />}
       </div>

@@ -20,7 +20,8 @@ public sealed record AppUserSettings(
     int DefaultPageSize = 200,
     bool DefaultAutoPropagate = false,
     bool DefaultShowQuickFilters = false,
-    bool ShowTutorialOnStartup = true)
+    bool ShowTutorialOnStartup = true,
+    IReadOnlyList<string>? VoiceSearchRoots = null)
 {
     public static AppUserSettings Defaults => new();
 }
@@ -101,7 +102,13 @@ public static class AppSettingsStore
             GridRowHeightPx = Math.Clamp(s.GridRowHeightPx, 26, 42),
             DefaultSourceLocale = string.IsNullOrWhiteSpace(s.DefaultSourceLocale) ? "en" : s.DefaultSourceLocale.Trim(),
             DefaultTargetLocale = string.IsNullOrWhiteSpace(s.DefaultTargetLocale) ? "es" : s.DefaultTargetLocale.Trim(),
-            DefaultPageSize = pageSize
+            DefaultPageSize = pageSize,
+            VoiceSearchRoots = (s.VoiceSearchRoots ?? [])
+                .Where(r => !string.IsNullOrWhiteSpace(r))
+                .Select(r => r.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(16)
+                .ToList()
         };
     }
 

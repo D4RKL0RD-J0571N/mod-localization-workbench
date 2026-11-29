@@ -236,7 +236,31 @@ export const EN_STRINGS = {
   'audit.clean': 'Zero consistency conflicts detected across containers.',
   'matrix.preview': 'Preview Matrix',
   'matrix.apply': 'Apply Matrix',
-  'matrix.addRule': 'Add Rule'
+  'matrix.addRule': 'Add Rule',
+
+  // Phase 4B: Rich Book Preview & Dialogue Voice Player
+  'dock.bookPreview': 'Book Preview',
+  'book.button': 'Book',
+  'book.emptyUnit': 'Select a BOOK:DESC or NOTE unit to preview Skyrim parchment formatting.',
+  'book.nonBookHint': 'Live text preview',
+  'book.modeCompare': 'Compare',
+  'book.singlePage': 'Switch to Single Page',
+  'book.twoPageSpread': 'Switch to Two-Page Spread',
+  'book.prevPage': 'Prev',
+  'book.nextPage': 'Next',
+  'book.page': 'Page',
+  'book.pages': 'Pages',
+  'book.blankPage': '(Blank page)',
+  'book.untranslatedPage': 'Not translated yet — type in the editor to preview live.',
+  'book.pageMismatch': 'Page count mismatch: Source has {src} page(s), Target has {dst} ([pagebreak] tags).',
+  'audio.title': 'Voice Audio',
+  'audio.voiceFolder': 'Voice Folder',
+  'audio.pickFolderTitle': 'Add Skyrim Data/ or mod folder containing sound\\voice\\ or .BSA archives',
+  'audio.openFileTitle': 'Open a .FUZ, .WAV, or .XWM voice file manually',
+  'audio.refresh': 'Re-scan voice files',
+  'audio.loop': 'Loop voice line',
+  'audio.loading': 'Searching loose folders and .BSA archives for voice audio...',
+  'audio.notFound': 'No matching voice file found yet. Add your mod or Skyrim Data/ folder to listen.'
 } as const;
 
 export type TranslationKey = keyof typeof EN_STRINGS;
