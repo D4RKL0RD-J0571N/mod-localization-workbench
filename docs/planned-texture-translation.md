@@ -1,6 +1,7 @@
 # Planned Feature: In-App Image & Texture Localization Studio
 
-> **Status:** Planned Architecture (not yet implemented)
+> **Navigation:** [Project README](../README.md) · [Suite v2 Architecture](architecture-suite-v2.md) · [Core Architecture & HITL](architecture.md) · [SQLite Schema](database-schema.md)  
+> **Status:** Planned Architecture (not yet implemented — `asset_localization_tasks` checklist tracking and MCP tools `list_asset_tasks` / `update_asset_task` are already live in `v0.4.0`)
 
 Many mods ship in-world signage, posters, loading-card artwork, and UI textures as `.dds` files (inside `.bsa` archives or loose `textures/` folders) whose embedded text currently requires external image editors. The **In-App Image & Texture Localization Studio** is planned to bring end-to-end `.dds` localization directly into the workbench while preserving original art style, typography, and mod context.
 

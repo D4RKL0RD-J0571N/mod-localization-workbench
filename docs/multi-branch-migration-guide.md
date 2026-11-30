@@ -1,6 +1,6 @@
 # Multi-Branch Migration Playbook: Modernizing Legacy ESP Replacers to DSD + FOMOD
 
-> **Navigation:** [Project README](../README.md) · [Architecture & HITL](architecture.md) · [Binary Formats & Contracts](binary-formats-and-contracts.md) · [User & CLI Guide](user-and-cli-guide.md)
+> **Navigation:** [Project README](../README.md) · [Suite v2 Architecture](architecture-suite-v2.md) · [Core Architecture & HITL](architecture.md) · [Binary Formats & Contracts](binary-formats-and-contracts.md) · [User & CLI Guide](user-and-cli-guide.md)
 
 This playbook documents the recommended workflow when upgrading a legacy Skyrim SE translation distributed as a monolithic `.ESP` replacer across a major upstream mod rewrite (for example, a stable `v1.x` legacy branch alongside an expanded `v2.x` remake).
 
@@ -22,15 +22,16 @@ When an upstream mod evolves from `v1.x` to `v2.x`:
 Inspect the legacy translation `.ESP`, the `v1.x` upstream `.ESP`/`.PEX`, and the `v2.x` upstream `.ESP`/`.PEX` to record master lists, record counts, and `.PEX` `Tier1UiSafe` MCM literal counts.
 
 ### Step 2 — Bootstrap a Dual-Branch `.locproj`
-Import both `v1.x` and `v2.x` into one `.locproj` project using `ModTranslator.Cli bootstrap --legacy-esp ...`:
-* Canonical `FormKey` (`PluginName:LocalHex6`) matches existing legacy translations across master ordinal shifts (`04xxxxxx` → `05xxxxxx`) automatically.
+Import both `v1.x` and `v2.x` into one `.locproj` project using `ModLocalizationWorkbench.exe bootstrap --legacy-esp ...` (or **Data Ops → Project & Files** in the desktop GUI):
+* Canonical origin-master `FormKey` (`PluginName:LocalHex6`) matches existing legacy translations across master ordinal shifts (`04xxxxxx` → `05xxxxxx`) automatically.
+* Harvest your Skyrim `Data/` folder into an official `.locdict` dictionary to auto-fill any untouched vanilla records (`N1`) and surface `N5` canonical terminology chips.
 * Shared unchanged records translate once and propagate across branches via **Sync Branches** (`PropagateMatchingTranslations`).
-* Records whose English source changed between `v1.x` and `v2.x` automatically surface under `NEEDS_REVIEW` with inline `previous_source_text` diffs.
+* Records whose English source changed between `v1.x` and `v2.x` automatically surface under `NEEDS_REVIEW` with inline `previous_source_text` diffs (and optional Side-by-Side **Rereading** comparison).
 
-### Step 3 — Resolve Deterministic QA Findings
+### Step 3 — Resolve Deterministic QA Findings & Verify Audio/Book Layout
 Filter the grid by **QA Errors** and **QA Warnings** to fix legacy translation regressions before building:
 * Restore dropped or accidentally translated engine tags (`<mag>`, `<dur>`, `<Alias=...>`, `[pagebreak]`).
-* Review `QA_SUBTITLE_PACING` warnings on silent `v1.x` dialogue lines (`Fuz Ro D-oh` timing) versus voiced `v2.x` `.FUZ` lines.
+* Inspect `BOOK:DESC` pagination in the **Book Preview** dock panel and listen to voiced `v2.x` `.FUZ`/`.XWM` lines directly in the **Context Inspector** while reviewing `QA_SUBTITLE_PACING` warnings against silent `v1.x` `Fuz Ro D-oh` timing.
 
 ### Step 4 — Translate Hardcoded `.PEX` MCM Strings Safely
 Filter by the `scripts\*.pex` container (`TIER_1_UI_SAFE` only):

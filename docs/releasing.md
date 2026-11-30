@@ -61,7 +61,7 @@ The version lives in one place: [`Directory.Build.props`](../Directory.Build.pro
 ## Verifying a download
 
 ```powershell
-(Get-FileHash .\ModLocalizationWorkbench-v0.2.0-win-x64-portable.zip -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash .\ModLocalizationWorkbench-v0.4.0-win-x64-portable.zip -Algorithm SHA256).Hash.ToLower()
 # compare with the contents of the .sha256 file
 ```
 

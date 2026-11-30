@@ -88,10 +88,14 @@ function Export-LocaleTemplate {
         }
     }
     $bundle = [ordered]@{
-        localeCode = 'en'
-        displayName = 'English (Template)'
-        author = 'Community'
-        version = (Get-ReleaseVersion)
+        _meta = [ordered]@{
+            code = 'xx'
+            name = 'Your Language (English Name)'
+            nativeName = 'Native Name'
+            author = 'Community Translator'
+            version = (Get-ReleaseVersion)
+            instructions = 'Copy this file to <code>.json (e.g. fr.json, de.json, pt-BR.json, ja.json), set _meta fields, translate values under strings, and keep {placeholders} intact.'
+        }
         strings = $strings
     }
     $bundle | ConvertTo-Json -Depth 4 | Set-Content -Path $OutJsonPath -Encoding UTF8

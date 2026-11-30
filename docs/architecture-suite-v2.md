@@ -1,7 +1,7 @@
 # Mod Localization Workbench — Suite v2 Technical Architecture Specification
 
-> **Status:** Phases 0–3 Shipped (`v0.2.0`) + Phase 4B Multimedia Utilities Implemented (`Book Preview` & `.FUZ/.XWM/.WAV` Dialogue Voice Player)  
-> **Navigation:** [Project README](../README.md) · [Core Architecture](architecture.md) · [SQLite `.locproj` Schema](database-schema.md) · [Binary Formats](binary-formats-and-contracts.md) · [Translating the App](translating-the-app.md)
+> **Status:** Shipped in **`v0.4.0`** — Phases 0–3 (`.locdict` `N1`–`N6`, Multi-Mod & Consistency, Extended Formats, Dockview Perspectives & Pop-Out, Single-File `ModLocalizationWorkbench.exe`), Phase 4B Multimedia (`Book Preview` & Media Foundation `.FUZ/.XWM/.WAV` Voice Player), and Live Inbound MCP Selection & Persistent SQLite Queue (`get_active_selection`, `queued_for_mcp`, WAL hot-reload)  
+> **Navigation:** [Project README](../README.md) · [Core Architecture](architecture.md) · [SQLite `.locproj` Schema](database-schema.md) · [Binary Formats & Contracts](binary-formats-and-contracts.md) · [User & CLI Guide](user-and-cli-guide.md) · [Translating the App](translating-the-app.md)
 
 ---
 
@@ -223,8 +223,8 @@ Configurable **Rigor Profiles** (user-adjustable slider + presets):
    - Terms meeting `stability_ratio >= 0.75` and `support_count >= 2` (or exact `OFFICIAL_BASE` canon hits) are merged (deduplicated, project `glossary_terms` taking precedence) into a structured `CANONICAL GAME TERMINOLOGY` block in the system prompt, tagged by semantic domain (e.g. `[PLACES] Whiterun => Carrera Blanca (canon 99%)`).
    - Deterministic N1–N3 matches can optionally be resolved **prior to AI pre-flight**, cutting token usage to zero for repeated or vanilla strings.
 2. **External MCP Agents (`LocProjMcpServer`):**
-   - Adds read-only MCP tools `dictionary_list_active` and `dictionary_lookup_terms` and enriches `get_unit_context` / `get_untranslated_batch` with `canonicalTerms[]` discovered by N5 from active `.locdict` files.
-   - Preserves `HITL_GUARD`: MCP agents can only stage candidates in `ai_candidates`.
+   - Exposes `get_active_selection` (reading live `selectedUnitId` and `checkedUnitIds` from `workspace.state.json`), `dictionary_list_active`, `dictionary_lookup_terms`, and `onlyQueuedForMcp` / `unitIds` / `formKeys` filtering on `search_units` and `get_untranslated_batch`, enriching unit payloads with `canonicalTerms[]` discovered by N5 from active `.locdict` files.
+   - Preserves `HITL_GUARD`: MCP agents stage candidates exclusively into `ai_candidates` (`clearQueueFlag = true` auto-clears `queued_for_mcp` on staged rows, and the desktop UI hot-reloads via WAL watermark polling).
 
 ---
 
@@ -356,18 +356,19 @@ public interface IArchiveSession : IDisposable
 
 Core registered Dockview panels (each isolated, lazy-aware, and independently toggleable):
 
-1. `filters-rail` — Container tree, HITL states, Diff/QA facets, Record Types, PEX tiers.
-2. `unit-grid` — Virtualized spreadsheet grid (`@tanstack/react-virtual`), supports multiple simultaneous instances (one per open mod/workflow tab!).
-3. `tag-editor` — CodeMirror 6 protected-tag dual editor + N5 interactive word-chip suggestions bar.
-4. `context-inspector` — Relational Speaker/Quest/Dialogue thread, TM/AI Candidates, Audit log.
+1. `filters-rail` — Container tree, HITL states, Target status (including `Queued for MCP`), Diff/QA facets, Record Types, PEX tiers.
+2. `unit-grid` — Virtualized spreadsheet grid (`@tanstack/react-virtual`) with multi-mod container tabs, Rereading column, and MCP Queue badges/actions.
+3. `tag-editor` — CodeMirror 6 protected-tag dual editor + N5 interactive word-chip suggestions bar + Rereading adopt banner.
+4. `context-inspector` — Relational Speaker/Quest/Dialogue thread, `.FUZ`/`.XWM`/`.WAV` `DialogueAudioPlayer`, TM/AI Candidates, Audit log.
 5. `dictionary-panel` — Live stacked `.locdict` explorer, N1–N5 breakdown inspector, and 1-click harvest/apply controls.
-6. `consistency-panel` *(Phase 2)* — Cross-mod conflict auditor.
-7. `guide-tips` — Interactive first-run Guide & Tips panel.
+6. `consistency-panel` — Cross-mod conflict auditor (`FormKey` & `Same-Domain Source` divergences).
+7. `book-preview` — Skyrim `BOOK:DESC` / `NOTE` parchment preview renderer with `<font>`, `<p align>`, `<img>`, and `[pagebreak]` pagination.
 
-**Built-in Perspectives (Phase 2, 1-click switchable + custom user saves):**
-- **Fast Translation:** Filters (left) + Grid (center-top) + Editor (center-bottom) + Context & Dictionary tabs (right).
-- **Review & QA:** Wide Grid with Rereading column + Editor + QA/Audit Inspector.
-- **Multi-Mod & Dictionary:** Dual split grids ("All Mods" + specific plugin) + Dictionary & Consistency panels.
+**Built-in Perspectives (1-click switchable in Top Command Bar + automatic per-project persistence):**
+- **Fast Translation (`fast-translation`):** Filters (left) + Grid (center-top) + Editor (center-bottom) + Context/Dictionary/Consistency/Book tabs (right).
+- **Review & QA (`review-qa`):** Full-width Grid with Rereading column + taller Editor + QA/Audit Inspector.
+- **Multi-Mod & Dictionary (`multi-mod`):** Multi-mod container tabs + expanded Dictionary Manager active on the right dock.
+- **Consistency & Rules (`consistency-rules`):** Multi-mod Grid + expanded Cross-Mod Consistency Auditor active on the right dock.
 
 ### 7.3 Pop-Out Multi-Window Synchronization (Phase 2)
 
@@ -418,6 +419,7 @@ Detached panels opened via `dockview`'s `addPopoutGroup` run in lightweight chil
           "sortDirection": "ASC",
           "pageOffset": 0,
           "selectedUnitId": 101,
+          "checkedUnitIds": [101, 102, 105],
           "scrollTopPx": 320
         }
       ],

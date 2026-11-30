@@ -1,24 +1,31 @@
 # `.locproj` SQLite Database Schema & Query Architecture
 
-> **Navigation:** [Project README](../README.md) · [Architecture & HITL](architecture.md) · [Binary Formats & Contracts](binary-formats-and-contracts.md) · [User & CLI Guide](user-and-cli-guide.md)
+> **Navigation:** [Project README](../README.md) · [Suite v2 Architecture (`.locdict` Schema)](architecture-suite-v2.md) · [Core Architecture & HITL](architecture.md) · [Binary Formats & Contracts](binary-formats-and-contracts.md) · [User & CLI Guide](user-and-cli-guide.md)
 
-> **Database Engine:** SQLite `3.45+` via `Microsoft.Data.Sqlite` (`.NET 9`)
-> **Project File Extension:** `.locproj` (Self-contained portable SQLite database)
+> **Database Engine:** SQLite `3.45+` via `Microsoft.Data.Sqlite` (`.NET 9`)  
+> **Project File Extension:** `.locproj` (Self-contained portable SQLite WAL database)  
+> **Companion Dictionary Extension:** `.locdict` (documented in [Suite v2 Architecture §3.2](architecture-suite-v2.md))
 
 ---
 
-## 1. Operational Configuration & Integrity Invariants
+## 1. Operational Configuration, Custom Functions, & Integrity Invariants
 
-1. **Single Source of Truth:** Every `.locproj` file stores all imported branches, relational context entities/edges, HITL states, AI candidates, glossary rules, translation memory, asset checklists, and immutable audit logs in one portable file. Binary plugins (`.esp`/`.esm`/`.pex`) are never mutated in place.
-2. **Database PRAGMAs (Applied on Connection Open):**
-   * `PRAGMA journal_mode = WAL;` (concurrent UI reads during background AI/QA batches)
+1. **Single Source of Truth:** Every `.locproj` file stores all imported branches, containers, relational context entities/edges, HITL states, side-by-side rereading overlays, persistent MCP agent queue flags, AI batch jobs/candidates, glossary rules, translation memory, asset tasks, and immutable audit logs in one portable file. Source binaries (`.esp`/`.esm`/`.esl`/`.pex`/`.bsa`) are never mutated in place.
+2. **Database PRAGMAs (Applied on Connection Open in `SchemaInitializer`):**
+   * `PRAGMA journal_mode = WAL;` — concurrent desktop UI reads/polling alongside external `mcp-serve` or background AI/QA batches.
    * `PRAGMA synchronous = NORMAL;`
    * `PRAGMA foreign_keys = ON;`
    * `PRAGMA busy_timeout = 5000;`
    * `PRAGMA temp_store = MEMORY;`
-3. **Immutability Enforcement at the Storage Layer:**
-   * `revision_log` blocks `UPDATE` and `DELETE` via SQLite `BEFORE` triggers.
-   * `translation_units` enforces an application-actor guard (`session_actor_context` table) via `BEFORE UPDATE` trigger: any write to `target_text` or `hitl_state` when `OLD.hitl_state IN ('APPROVED', 'LOCKED')` fails with `ABORT` unless the active transaction declares an authorized human or upstream-diff actor.
+3. **Deterministic Custom SQLite Scalar Functions (Registered per Connection):**
+   * `mt_contains(haystack, needle, case_sensitive)` — Unicode ordinal/case-insensitive substring match.
+   * `mt_exact(haystack, needle, case_sensitive)` — exact string equality check.
+   * `mt_regex(input, pattern, case_sensitive)` — culture-invariant regular expression match bounded by a strict **250 ms** timeout (`RegexMatchTimeoutException` returns `0` safely).
+4. **Automatic In-Place Schema Migration (`MigrateSchemaIfNeeded`):**
+   * Opening any older `.locproj` idempotently ensures `source_containers.source_file_path`, extended container kinds (`FOMOD_XML`, `DSD_JSON`, `GENERIC_JSON`, `GENERIC_XML`), `translation_units.rereading_text`, persistent MCP queue columns (`queued_for_mcp`, `mcp_queue_note`, `mcp_queued_at_utc` + partial index `idx_tu_branch_mcp_queue`), and expanded `ai_batch_jobs.provider_kind` (`CLI_AGENT`, `MCP_CLIENT`, `MCP_SERVER`).
+5. **Immutability Enforcement at the Storage Layer:**
+   * `revision_log` blocks `UPDATE` and `DELETE` via SQLite `BEFORE` triggers (`AUDIT_IMMUTABLE`).
+   * `translation_units` enforces an application-actor guard (`session_actor_context` singleton table) via `trg_tu_protect_approved_locked`: any write to `target_text` or `hitl_state` when `OLD.hitl_state IN ('APPROVED', 'LOCKED')` aborts with `HITL_GUARD` if `actor_kind = 'AI_GATEWAY'` or `allow_protected_edit = 0`.
 
 ---
 
@@ -42,13 +49,13 @@ erDiagram
 
 ---
 
-## 3. Complete Declarative SQLite DDL (`.locproj` v1)
+## 3. Complete Declarative SQLite DDL (`.locproj` `v0.4.0`)
 
 ```sql
 PRAGMA foreign_keys = ON;
 
 -- ---------------------------------------------------------------------------
--- 1. Project Metadata & Session Actor Context
+-- 1. Project Metadata & Session Actor Context (HITL_GUARD Enforcement)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS project_meta (
     project_id          TEXT PRIMARY KEY,
@@ -75,7 +82,7 @@ INSERT OR IGNORE INTO session_actor_context (singleton_id, actor_kind, actor_lab
 VALUES (1, 'HUMAN', 'local-user', 1);
 
 -- ---------------------------------------------------------------------------
--- 2. Branches & Imported Source Containers (e.g., v1.x Stable + v2.x Remake)
+-- 2. Branches & Imported Source Containers (Multi-Branch & Extended Formats)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS project_branches (
     branch_id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -92,17 +99,18 @@ CREATE TABLE IF NOT EXISTS source_containers (
     branch_id           INTEGER NOT NULL REFERENCES project_branches(branch_id) ON DELETE CASCADE,
     relative_path       TEXT NOT NULL,
     container_kind      TEXT NOT NULL
-                        CHECK (container_kind IN ('ESP', 'ESM', 'ESL', 'STRINGS', 'PEX', 'SKYUI_TXT', 'MCM_JSON', 'ASSET_DDS', 'ASSET_PNG')),
+                        CHECK (container_kind IN ('ESP', 'ESM', 'ESL', 'STRINGS', 'PEX', 'SKYUI_TXT', 'MCM_JSON', 'FOMOD_XML', 'DSD_JSON', 'GENERIC_JSON', 'GENERIC_XML', 'ASSET_DDS', 'ASSET_PNG')),
     byte_size           INTEGER NOT NULL,
     sha256_hex          TEXT NOT NULL,
     tes4_flags          INTEGER,
     masters_json        TEXT NOT NULL DEFAULT '[]',
+    source_file_path    TEXT,
     imported_at_utc     TEXT NOT NULL,
     UNIQUE (branch_id, relative_path)
 );
 
 -- ---------------------------------------------------------------------------
--- 3. Relational Context Graph (Normalized FormKeys)
+-- 3. Relational Context Graph (Normalized Origin-Master FormKeys)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS context_entities (
     entity_id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -136,7 +144,7 @@ CREATE INDEX IF NOT EXISTS idx_context_edges_to
     ON context_edges (branch_id, to_form_key, edge_kind);
 
 -- ---------------------------------------------------------------------------
--- 4. Translation Units (Core Segment Table)
+-- 4. Translation Units (Core Segment Table + Rereading + Persistent MCP Queue)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS translation_units (
     unit_id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -172,6 +180,10 @@ CREATE TABLE IF NOT EXISTS translation_units (
     fuz_duration_ms     INTEGER,
     reviewer_comment    TEXT NOT NULL DEFAULT '',
     updated_at_utc      TEXT NOT NULL,
+    rereading_text      TEXT NOT NULL DEFAULT '',
+    queued_for_mcp      INTEGER NOT NULL DEFAULT 0 CHECK (queued_for_mcp IN (0, 1)),
+    mcp_queue_note      TEXT NOT NULL DEFAULT '',
+    mcp_queued_at_utc   TEXT,
     UNIQUE (branch_id, stable_unit_key)
 );
 
@@ -186,6 +198,10 @@ CREATE INDEX IF NOT EXISTS idx_tu_branch_context_batch
 
 CREATE INDEX IF NOT EXISTS idx_tu_source_hash
     ON translation_units (source_hash_sha256);
+
+CREATE INDEX IF NOT EXISTS idx_tu_branch_mcp_queue
+    ON translation_units (branch_id, queued_for_mcp, unit_id)
+    WHERE queued_for_mcp = 1;
 
 -- Full-Text Search (FTS5 External Content)
 CREATE VIRTUAL TABLE IF NOT EXISTS translation_units_fts USING fts5(
@@ -374,7 +390,7 @@ CREATE TABLE IF NOT EXISTS asset_localization_tasks (
                         CHECK (qa_status IN ('PENDING_TRANSCRIPTION', 'TEXT_APPROVED', 'RENDERED', 'QA_PASSED', 'QA_FAILED')),
     localized_file_path TEXT,
     localized_sha256    TEXT,
-    fomod_group_key     TEXT NOT NULL DEFAULT 'Optional_Assets',
+    fomod_group_key     TEXT NOT NULL DEFAULT 'Posters_Translated',
     notes               TEXT NOT NULL DEFAULT '',
     UNIQUE (branch_id, relative_asset_path)
 );
@@ -384,7 +400,8 @@ CREATE TABLE IF NOT EXISTS asset_localization_tasks (
 
 ## 4. Hot-Path Query Specifications
 
-1. **100k-Row Virtualized Grid Paging:** Queries `idx_tu_branch_state` (`WHERE branch_id = ? AND hitl_state IN (...)`) or joins `translation_units_fts` when search text is active, returning compact row DTOs in `< 8 ms`.
-2. **Context-Grouped AI Batching:** Uses `idx_tu_branch_context_batch` (`ORDER BY quest_form_key, dial_form_key, unit_id`) so dialogue lines under the same `DIAL` topic and `QUST` quest arrive in conversation order.
-3. **Offline Fuzzy TM Lookup:** Queries `tm_trigram_fts MATCH ?` for top `25` lexical candidates, then ranks exact normalized Levenshtein similarity in `.NET 9`.
-4. **Cross-Branch Propagation:** Joins `translation_units` across two `branch_id`s on `stable_unit_key` AND `source_hash_sha256` equality to copy `APPROVED`/`LOCKED`/`HUMAN_EDITED` translations safely.
+1. **100k-Row Virtualized Grid Paging:** Queries `idx_tu_branch_state` (`WHERE branch_id = ? AND hitl_state IN (...)`), `idx_tu_branch_mcp_queue` (`WHERE queued_for_mcp = 1`), custom `mt_contains`/`mt_exact`/`mt_regex` predicates, or joins `translation_units_fts` when `FTS5` search is active, returning compact row DTOs (including `pendingCandidateCount`, `rereadingText`, and `queuedForMcp`) in `< 8 ms`.
+2. **Context-Grouped AI & MCP Batching:** Uses `idx_tu_branch_context_batch` (`ORDER BY quest_form_key, dial_form_key, unit_id`) so dialogue lines under the same `DIAL` topic and `QUST` quest arrive in conversation order alongside active glossary hits and `N5` `.locdict` `canonicalTerms`.
+3. **Live External WAL Candidate Watermark Polling:** Desktop `MainWindow` queries `(MAX(candidate_id), COUNT(*), latest_job_id)` from `ai_candidates` every `1.5 s` in WAL mode and emits `host.projectExternallyUpdated` whenever an external `mcp-serve` agent stages new candidates.
+4. **Offline Fuzzy TM Lookup:** Queries `tm_trigram_fts MATCH ?` for top `25` lexical candidates, then ranks exact normalized Levenshtein similarity in `.NET 9`.
+5. **Cross-Branch Propagation:** Joins `translation_units` across two `branch_id`s on `stable_unit_key` AND `source_hash_sha256` equality to copy `APPROVED`/`LOCKED`/`HUMAN_EDITED` translations safely.

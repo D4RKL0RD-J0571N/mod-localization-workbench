@@ -1,8 +1,8 @@
-# Clean-Room Binary Formats & JSON-RPC 2.0 Contracts
+# Clean-Room Binary Formats, JSON-RPC 2.0, & MCP Contracts
 
-> **Navigation:** [Project README](../README.md) · [Architecture & HITL](architecture.md) · [SQLite Schema](database-schema.md) · [User & CLI Guide](user-and-cli-guide.md)
+> **Navigation:** [Project README](../README.md) · [Suite v2 Architecture](architecture-suite-v2.md) · [Core Architecture & HITL](architecture.md) · [SQLite Schema](database-schema.md) · [User & CLI Guide](user-and-cli-guide.md)
 
-All binary readers and writers in `ModTranslator.Binary.Bethesda` are written from scratch in `.NET 9` against public format specifications without any third-party Bethesda parser libraries.
+All binary readers, writers, and audio decoders in `ModTranslator.Binary.Bethesda` and `ModTranslator.Formats.Exchange` are written from scratch in `.NET 9` against public format specifications without any third-party Bethesda parser libraries.
 
 ---
 
@@ -40,14 +40,16 @@ When `EspSurgicalWriter` exports a `.esp` file:
 
 ## 2. Canonical `FormKey` Normalization & `VMAD` Codec
 
-* **Canonical `FormKey`:** Raw `FormID` high bytes shift whenever an upstream mod inserts or reorders `TES4:MAST` masters (for example, inserting an optional master at ordinal `04` shifts self-owned records from `04xxxxxx` to `05xxxxxx`). Every FormID is normalized on read to:
-  * `FormKey = "{OwnerPluginName}:{LocalId24:X6}"` (e.g. `CompanionQuestMod.esp:000803`)
+* **Canonical Origin-Master `FormKey`:** Raw `FormID` high bytes shift whenever an upstream mod inserts or reorders `TES4:MAST` masters (for example, inserting an optional master at ordinal `04` shifts self-owned records from `04xxxxxx` to `05xxxxxx`), and override patches inherit the origin master's `MAST` index. Every `FormID` is normalized on read against `TES4:MAST` to:
+  * `FormKey = "{OriginMasterOrPluginName}:{LocalId24:X6}"` (e.g. `Skyrim.esm:00012EB7` or `CompanionQuestMod.esp:000803`)
   * `StableUnitKey = "{FormKey}|{RecordSig}|{SubrecordSig}|{SubrecordIndex}"`
 * **`VMAD` v4/v5 Script Properties:** `VmadCodec` walks attached Papyrus scripts (`scriptName`, `status`, `propCount`) and extracts/patches `propType == 2` (`wstr`) and `propType == 12` (`string[]`) properties while copying all object pointers and trailing quest/topic fragment bytecode verbatim.
 
 ---
 
 ## 3. Data-Driven Configuration Registries (`configs/`)
+
+External files in `configs/` override the embedded assembly defaults inside `ModLocalizationWorkbench.exe` without recompiling:
 
 ### 3.1 `configs/skyrimse.subrecords.json`
 
@@ -97,79 +99,44 @@ When `EspSurgicalWriter` exports a `.esp` file:
 
 ---
 
-## 4. `.STRINGS`, `.BSA` (LZ4), `.FUZ`, & 3-Tier `.PEX` Engine
+## 4. `.STRINGS`, `.BSA` (LZ4), `.FUZ`/`.XWM` Voice Audio, `.PEX`, & Extended Mod Formats
 
 * **External String Tables (`StringsTableCodec`):** Reads and writes `.STRINGS` (null-terminated) and `.DLSTRINGS`/`.ILSTRINGS` (`u32 length` + null-terminated text) indexed by `Count (u32)`, `DataSize (u32)`, and `(StringId, RelativeOffset)` directory pairs.
-* **`.BSA` Archives (`BsaArchiveReader` + `Lz4FrameDecoder`):** Reads v104 (`ZLibStream`) and v105 (`0x184D2204` LZ4 Frame decoded in pure `Span<byte>` C# from the public LZ4 Frame specification).
-* **`.FUZ` Audio Duration (`FuzAudioReader`):** Skips the `12`-byte `"FUZE"` header + embedded LIP payload and reads `fmt.avgBytesPerSec` and `data.chunkSize` from the embedded `RIFF`/xWMA stream to compute `durationMs = round(dataSize * 1000 / avgBytesPerSec)`.
+* **`.BSA` Archives (`BsaArchiveReader` + `Lz4FrameDecoder` + `BsaArchivePlugin`):** Reads v104 (`ZLibStream`) and v105 (`0x184D2204` LZ4 Frame decoded in pure `Span<byte>` C# from the public LZ4 Frame specification). Powers both the 1-click `.locdict` Base-Game Harvester and the interactive **`.BSA` Browser & Extractor**.
+* **`.FUZ` / `.XWM` / `.WAV` Voice Inspection & Native Decoding (`FuzAudioReader` + `XwmaToWavTranscoder` + `VoiceFileLocator`):**
+  * Strips the `"FUZE"` header (`version`, `lipDataSize`, embedded `.LIP` payload) to extract the inner `RIFF/XWMA` or `RIFF/WAVE` stream (`fmt `, `dpds`, `data`).
+  * Synthesizes canonical `WMAUDIO2WAVEFORMAT` (`0x0161`, 28 bytes) or `WMAUDIO3WAVEFORMAT` (`0x0162`, 36 bytes) headers when xWMA omits extra codec bytes (`cbSize = 0`) and decodes compressed packets in-memory into standard 16-bit PCM `RIFF/WAVE` + 48-bar normalized waveform peaks natively via Windows Media Foundation (`CLSID_CWMADecMediaObject` / `IMFTransform`, with optional `ffmpeg` CLI fallback).
+  * `VoiceFileLocator` indexes loose `sound/voice/<Plugin>/<VoiceType>/*_<FormHex6>_<Idx>.(fuz|xwm|wav)` files and `.BSA` archives in `O(1)` regardless of Creation Kit topic-prefix truncation.
 * **Compiled Papyrus `.PEX` (`PexReader` + `PexCallSiteAnalyzer` + `PexSurgicalPatcher`):**
   * Auto-detects **Big-Endian** (`0xFA57C0DE`, Skyrim LE/SE) vs **Little-Endian** (`0xDEC057FA`, Fallout 4+).
-  * Splices **only** the string table between `StringTableOffset` and `PostStringTableOffset` (instruction bytecode references string table indices, so bytecode jump offsets remain invariant).
+  * Splices **only** the string table between `StringTableOffset` and `PostStringTableOffset` so bytecode jump offsets remain invariant.
   * Enforces **3-tier call-site allowlist classification**:
     * `TIER_1_UI_SAFE`: UI display literals inside `SKI_ConfigBase` (`Add*Option*`, `SetInfoText`, `Pages[]` via `0x21 ArraySetElement`, and `uiArgs` of `*ST` methods) or `Debug.Notification`/`MessageBox`.
     * `TIER_2_REVIEW_GATED`: Pure string literals (`ident == 2`) not used in any structural slot, comparison, or allowlisted UI sink.
     * `TIER_3_STRUCTURAL_LOCKED`: Any index referenced by debug info, objects, states, variables, properties, `ident == 1` identifiers, `*ST` state-ID args (`lockedArgs`), comparisons (`0x0F..0x13`), `tier3StructuralCalls`, or asset paths. Hard-blocked from editing and patching, with upstream `SHA-256` hash verification before writing.
+* **Extended Text & Mod Formats (`ModTranslator.Formats.Exchange`):**
+  * **SkyUI `Interface/Translations/*_LANG.txt`:** UTF-16LE with BOM `$Key\tValue` parser/writer.
+  * **FOMOD `ModuleConfig.xml` (`FomodXmlFormatPlugin`):** Extracts and surgically writes `<moduleName>`, `<installStep name>`, `<group name>`, `<plugin name>`, and `<description>` while preserving XML hierarchy, conditions, and `<files>` mappings verbatim.
+  * **MCM Helper, Description Framework, & Generic JSON/XML (`StructuredJsonXmlFormatPlugin`):** Schema- and path-aware JSON/XML codecs preserving structural keys and formatting.
+  * **Dynamic String Distributor (`DsdJsonExporter` / `DsdJsonImporter`):** Lossless import/export of `SKSE/Plugins/DynamicStringDistributor/<Plugin>/*.json` arrays (`form_id`, `type`, `index`, `original`, `string`).
 
 ---
 
-## 5. Host ↔ UI JSON-RPC 2.0 Contracts
+## 5. Host ↔ WebView2 UI JSON-RPC 2.0 Contracts
 
-All WebView2 UI calls serialize over `window.chrome.webview.postMessage` using standard JSON-RPC 2.0 envelopes.
+All WebView2 UI calls serialize over `window.chrome.webview.postMessage` using JSON-RPC 2.0 envelopes (`camelCase`) routed through `JsonRpcDispatcher`:
 
-### `units.queryPage`
+| Namespace | Registered Methods |
+| :--- | :--- |
+| **`app` / `settings` / `i18n` / `session`** | `app.getInitialState`, `settings.get`, `settings.save`, `settings.reset`, `i18n.listExternalLocales`, `i18n.loadExternalLocale`, `i18n.exportTemplate`, `i18n.importLocaleFile`, `session.getState`, `session.saveProjectState`, `session.resetProjectLayout`, `session.getLiveMcpSummary` |
+| **`project` / `bsa` / `system`** | `project.pickAndOpen`, `project.openPath`, `project.listRecent`, `project.removeRecent`, `project.pickFile`, `project.pickSaveLocProj`, `project.suggestLocProjPath`, `project.quickStartFromPlugin`, `project.importFilesByPath`, `project.createAndOpen`, `project.createBranch`, `project.pickAndImportContainer`, `project.pickAndHydrateLegacy`, `project.removeContainer`, `project.optimizeDatabase`, `project.propagateBranches`, `bsa.pickAndList`, `bsa.listEntries`, `bsa.importEntries`, `system.pickFolder`, `system.openFolder` |
+| **`units` / `rereading` / `audio`** | `units.queryPage`, `units.getContextInspector`, `units.saveEdit`, `units.setHitlState`, `units.undo`, `units.setMcpQueue`, `units.clearMcpQueue`, `rereading.loadFile`, `rereading.clear`, `rereading.adopt`, `audio.resolveUnitVoice`, `audio.pickVoiceRoot`, `audio.loadFile`, `audio.getVoiceRoots` |
+| **`dictionary` / `consistency` / `matrix`** | `dictionary.list`, `dictionary.updateStack`, `dictionary.harvestBaseGame`, `dictionary.harvestFromLocProj`, `dictionary.applyCascade`, `dictionary.evaluateUnit`, `dictionary.search`, `dictionary.export`, `dictionary.import`, `consistency.audit`, `consistency.unify`, `matrix.listPresets`, `matrix.savePreset`, `matrix.exportPreset`, `matrix.importPreset`, `matrix.apply` |
+| **`data` / `spreadsheet` / `glossary` / `qa` / `assets` / `export`** | `data.findReplace`, `data.batchClean`, `data.bulkTransition`, `spreadsheet.propagateSameSource`, `spreadsheet.fillDown`, `spreadsheet.paste`, `spreadsheet.exportText`, `glossary.list`, `glossary.upsert`, `glossary.delete`, `glossary.importBulk`, `qa.runBranchCheck`, `assets.list`, `assets.create`, `assets.update`, `export.buildPackage` |
+| **`ai` (Outbound & Inbound MCP)** | `ai.detectConnections`, `ai.testConnection`, `ai.probeMcpTools`, `ai.getMcpServerSnippet`, `ai.writeAntigravityMcpConfig`, `ai.preflightEstimate`, `ai.startBatch`, `ai.resolveCandidate` |
+| **Host → UI Push Notifications** | `host.progress` (`{ jobId, phase, current, total, message }`), `ai.jobProgress`, `host.projectExternallyUpdated` (`{ maxCandidateId, totalCandidates, latestJobId }` emitted on external SQLite WAL candidate writes) |
 
-```json
-{
-  "jsonrpc": "2.0",
-  "id": "204",
-  "method": "units.queryPage",
-  "params": {
-    "branchSlug": "v2.0",
-    "offset": 0,
-    "limit": 100,
-    "hitlStates": ["UNTRANSLATED", "NEEDS_REVIEW"],
-    "recordSigs": ["INFO", "DIAL"],
-    "searchQuery": "Whiterun"
-  }
-}
-```
-
-### `units.getContextInspector`
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": "205",
-  "result": {
-    "unit": {
-      "unitId": 4,
-      "stableUnitKey": "CompanionQuestMod.esp:000803|INFO|NAM1|0",
-      "formKey": "CompanionQuestMod.esp:000803",
-      "recordSig": "INFO",
-      "edid": "CQ_Info01",
-      "subrecordSig": "NAM1",
-      "sourceText": "Follow me to Whiterun, <Alias=Player>.",
-      "targetText": "",
-      "hitlState": "untranslated"
-    },
-    "speaker": {
-      "formKey": "CompanionQuestMod.esp:000801",
-      "edid": "CQ_Elara",
-      "displayName": "Elara",
-      "gender": "FEMALE",
-      "race": "NordRace",
-      "voiceType": "Default"
-    },
-    "quest": {
-      "formKey": "CompanionQuestMod.esp:000800",
-      "edid": "CQ_Quest01",
-      "displayName": "A Companion's Trial"
-    }
-  }
-}
-```
-
-### `export.buildPackage` & DSD JSON Output
+### Example: `export.buildPackage` & DSD JSON Output
 
 ```json
 {
@@ -204,3 +171,26 @@ Generated DSD file (`SKSE/Plugins/DynamicStringDistributor/CompanionQuestMod.esp
   }
 ]
 ```
+
+---
+
+## 6. Built-In MCP `stdio` Server (`LocProjMcpServer` `v1.3.0`)
+
+Invoked via `ModLocalizationWorkbench.exe mcp-serve --proj <path.locproj> [--workspace-state <path>]` (protocol `2024-11-05`, accepting both newline-delimited JSON-RPC 2.0 and `Content-Length` framed messages over unbuffered UTF-8 `stdio`, and accepting both `camelCase` and `snake_case` argument keys; `branchSlug` defaults automatically to the project's primary branch when omitted):
+
+| # | MCP Tool Name | Access | Purpose & Key Arguments |
+| :--- | :--- | :--- | :--- |
+| `1` | `get_project_summary` | Read | Returns project metadata, branches, imported containers, and translation/approval counts. |
+| `2` | `get_active_selection` | Read | Reads live `selectedUnitId`, `checkedUnitIds`, active tab filters, and `queuedMcpCount` from `workspace.state.json`, optionally embedding full `get_unit_context` + `includeNeighborUnits` (`0..10`). |
+| `3` | `search_units` | Read | Queries units by `searchQuery`, `searchMode` (`smart`/`substring`/`exact`/`regex`/`fts5`), `searchScope`, `hitlStates`, `qaSeverities`, `recordSigs`, `pexSafetyTiers`, `targetPresence`, `onlyQueuedForMcp`, `unitIds`, `formKeys`, `limit`, `offset`. |
+| `4` | `get_unit_context` | Read | Returns full speaker `NPC_`, owning `QUST`, `DIAL` topic conversation thread, fuzzy TM, glossary hits, and QA report for `unitId`. |
+| `5` | `get_untranslated_batch` | Read | Fetches context-enriched untranslated (or `includeNeedsReview`) units with speaker, quest, thread, glossary hits, and `N5` `canonicalTerms` (supports `onlyQueuedForMcp`, `onlyWithoutPendingCandidates`, `unitIds`, `formKeys`, `questFormKey`, `recordSigs`, `excludeRecordSigs`). |
+| `6` | `get_batch_for_translation` | Read | Alias of `get_untranslated_batch` for agent compatibility. |
+| `7` | `list_glossary` | Read | Lists all project terminology rules (`PREFERRED`, `DO_NOT_TRANSLATE`, `FORBIDDEN`). |
+| `8` | `validate_translation_qa` | Read | Runs `DeterministicQaLinter` on `{ unitId, candidateText }` without mutating the database. |
+| `9` | `submit_translation_candidates` | Staged Write | Runs QA and stages `{ items: [{ unitId, candidateText, rationaleNote }] }` into `ai_candidates` (`status: PENDING_REVIEW`, `providerKind: MCP_SERVER`). Never overwrites `target_text`, `APPROVED`, or `LOCKED` rows; auto-clears `queued_for_mcp` when `clearQueueFlag` is `true` (default). |
+| `10` | `list_asset_tasks` | Read | Lists rasterized `.DDS`/`.PNG` localization tasks for a branch. |
+| `11` | `update_asset_task` | Write | Updates `transcribedSourceText`, `approvedTargetText`, `qaStatus`, and `notes` for `assetTaskId`. |
+| `12` | `run_branch_qa` | Write (QA) | Re-evaluates deterministic QA across all units in a branch and returns summary counts. |
+| `13` | `dictionary_list_active` | Read | Lists active stacked `.locdict` dictionaries auto-discovered from `dictionaries/`. |
+| `14` | `dictionary_lookup_terms` | Read | Evaluates `N1`–`N5` dictionary cascade and returns `N5` canonical term chips with confidence/entropy for `{ sourceText, recordSig?, subrecordSig?, formKey? }`. |
