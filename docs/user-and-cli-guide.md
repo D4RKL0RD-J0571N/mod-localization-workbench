@@ -12,6 +12,11 @@
 3. **Data Ops → Project & Files:** Create a `.locproj`, add branches, import `.esp`/`.esm`/`.esl`/`.pex`/SkyUI `.txt`/FOMOD `ModuleConfig.xml`/MCM & generic `.json`/`.xml`/DSD `.json` files, browse and extract directly from **`.BSA` archives**, hydrate legacy translated plugins, remove containers, or run `FTS5 rebuild + VACUUM`.
 
 ### Dockview Perspectives, Multi-Mod Tabs, & Rereading
+
+<p align="center">
+  <img src="assets/workbench-dark-ide.png" alt="Desktop Workbench Overview with Multi-Mod Tabs, Voice Player, and N5 Hints" width="100%">
+</p>
+
 * **Saved Perspectives (Top Bar):** Switch in 1 click between `Fast Translation`, `Review & QA`, `Multi-Mod & Dictionary`, and `Consistency & Rules`, or drag any tab out into a multi-monitor **Pop-Out Window** (synced via `BroadcastChannel`).
 * **Multi-Mod Container Tabs:** Scope the virtualized grid to **All Mods** or any individual plugin/script/config container in the active branch.
 * **Side-by-Side Rereading (`Data Ops → Rereading`):** Load a reference `.esp`, `.locproj`, `.tsv`, or DSD `.json` into the non-destructive `Rereading` overlay column to compare two translations and click **Adopt Reference** row-by-row.
@@ -20,6 +25,11 @@
 ### `.locdict` Base-Game Harvester & Multimedia Inspection
 * **Dictionary Manager Dock Panel:** Point the **1-Click Base Game & DLC Harvester** at your Skyrim `Data/` directory to extract canonical `(source, target)` pairs directly from `Skyrim.esm`, `Update.esm`, `Dawnguard.esm`, `HearthFires.esm`, `Dragonborn.esm`, and `.BSA`/`.STRINGS` archives into a portable `.locdict`. Apply `N1`–`N4` cascade auto-fills at your chosen rigor (`Conservative`, `Balanced`, `Exploratory`), click `N5` sub-segment terminology chips above the editor, or import/export `.locdict`, `.json`, `.tsv`, and `.tmx` files.
 * **Skyrim Book & Note Preview (`Book` Dock Panel):** Renders `BOOK:DESC`, `CNAM`, and `NOTE` HTML-subset markup (`<font>`, `<p align>`, `<b>`/`<i>`/`<u>`, `<img>`, `[pagebreak]`) on paginated parchment with instant Source/Target switching.
+
+<p align="center">
+  <img src="assets/workbench-book-parchment.png" alt="Skyrim Book Preview on Parchment Theme alongside Protected Tag Editor" width="100%">
+</p>
+
 * **Dialogue Voice Audio Player (`Inspector → Context`):** Automatically locates loose `sound/voice/` or `.BSA`-packed `.FUZ`, `.XWM`, and `.WAV` dialogue lines via `VoiceFileLocator`, transcodes xWMA in-memory via Windows Media Foundation, and renders an interactive waveform player alongside CPS subtitle pacing.
 
 ### Search, Filtering, & Protected Tag Editing
@@ -126,6 +136,26 @@ AI is **100% optional** and disabled by default. Opening **AI / MCP** in the top
 | **Outbound MCP Client (`stdio`)** | External MCP tool server (`node`, `python`, `uvx`, `.mcp.json`) | Probes tools via `initialize` + `tools/list` and invokes the selected external translation tool. |
 
 ### 3.2 Tab 2: Inbound MCP Server *(Antigravity / Claude Desktop / Cursor Calls Workbench)*
+
+<p align="center">
+  <img src="assets/workbench-inbound-mcp.png" alt="Inbound MCP Server Configuration Modal showing Antigravity/Claude/Cursor Snippets and Queued Units" width="100%">
+</p>
+
+```mermaid
+sequenceDiagram
+    actor User as "Mod Translator (Desktop UI)"
+    participant UI as "Workbench (workspace.state.json + WAL)"
+    participant MCP as "ModLocalizationWorkbench.exe mcp-serve"
+    participant Agent as "IDE Agent (Antigravity / Claude / Cursor)"
+
+    User->>UI: "Select row or click Queue MCP / Copy MCP Ref"
+    Agent->>MCP: "get_active_selection / get_untranslated_batch(onlyQueuedForMcp=true)"
+    MCP-->>Agent: "Context + Speaker/Quest + N5 canonicalTerms + Glossary"
+    Agent->>MCP: "validate_translation_qa(unitId, candidateText)"
+    Agent->>MCP: "submit_translation_candidates(items, clearQueueFlag=true)"
+    MCP->>UI: "Stages PENDING_REVIEW into ai_candidates (HITL_GUARD safe)"
+    UI-->>User: "Hot-reloads candidate badge in Inspector for 1-click Accept"
+```
 
 External IDE agents spawn `ModLocalizationWorkbench.exe mcp-serve --proj <path.locproj>` while you keep the `.locproj` open in the desktop GUI:
 

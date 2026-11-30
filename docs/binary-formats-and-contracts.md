@@ -30,6 +30,17 @@ All binary readers, writers, and audio decoders in `ModTranslator.Binary.Bethesd
 
 ### 1.2 Surgical Byte-Preserving Write Invariant
 
+```mermaid
+flowchart LR
+    Raw["Input .ESP / .ESM / .ESL"] --> Tlv["EspTlvReader (TES4:MAST + GRUP + ZLib)"]
+    Tlv --> Form["FormKey Normalization\n(OriginMaster:LocalHex6)"]
+    Form --> Split{"Record Modified\nin Translation Map?"}
+    Split -->|"No Edits"| Verbatim["Copy Raw Header + Payload Verbatim"]
+    Split -->|"Edited"| Patch["Decompress -> Rewrite Subrecords + XXXX/SpacePad -> Recompress"]
+    Verbatim & Patch --> Grup["Recompute GRUP Sizes Bottom-Up"]
+    Grup --> Out["Output Plugin (0-Edit = Identical SHA-256)"]
+```
+
 When `EspSurgicalWriter` exports a `.esp` file:
 1. Records with **zero** matching edits in the translation map write their exact original 24-byte header and `RawPayload` verbatim—without decompressing or re-serializing non-text subrecords.
 2. Edited records decompress if `0x00040000` is set, rewrite only matched subrecord payloads (emitting `XXXX` prefixes if `> 65,535` bytes and `" "` padding where `requireNonNullSpacePad` applies), and recompress if `0x00040000` was originally set.
@@ -123,6 +134,23 @@ External files in `configs/` override the embedded assembly defaults inside `Mod
 ---
 
 ## 5. Host ↔ WebView2 UI JSON-RPC 2.0 Contracts
+
+```mermaid
+sequenceDiagram
+    participant Popout as "Pop-Out Window (Monitor 2)"
+    participant MainUI as "Primary Dockview UI (Monitor 1)"
+    participant Host as "JsonRpcDispatcher (WPF/WebView2)"
+    participant DB as ".locproj SQLite (WAL)"
+    participant MCP as "External IDE Agent (mcp-serve)"
+
+    Popout->>MainUI: "BroadcastChannel('mod-workbench-sync')"
+    MainUI->>Host: "window.chrome.webview.postMessage (JSON-RPC)"
+    Host->>DB: "Read/Write Transaction (HITL_GUARD active)"
+    MCP->>DB: "submit_translation_candidates -> ai_candidates (WAL)"
+    Host-->>Host: "1.5s Watermark Poller detects new candidate_id"
+    Host->>MainUI: "host.projectExternallyUpdated notification"
+    MainUI->>Popout: "Sync refreshed candidate badges"
+```
 
 All WebView2 UI calls serialize over `window.chrome.webview.postMessage` using JSON-RPC 2.0 envelopes (`camelCase`) routed through `JsonRpcDispatcher`:
 

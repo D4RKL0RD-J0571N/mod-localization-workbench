@@ -18,6 +18,14 @@ When an upstream mod evolves from `v1.x` to `v2.x`:
 
 ## 2. Five-Step Modernization Pipeline
 
+```mermaid
+flowchart LR
+    S1["1. Inspect\nESP + PEX + Masters"] --> S2["2. Bootstrap\nDual-Branch .locproj + .locdict"]
+    S2 --> S3["3. Resolve QA\nTags, Books, & .FUZ Audio"]
+    S3 --> S4["4. Patch .PEX\nTier 1 UI Labels Only"]
+    S4 --> S5["5. Export Release\nDSD JSON + SelectExactlyOne FOMOD"]
+```
+
 ### Step 1 — Audit All Branches with `inspect`
 Inspect the legacy translation `.ESP`, the `v1.x` upstream `.ESP`/`.PEX`, and the `v2.x` upstream `.ESP`/`.PEX` to record master lists, record counts, and `.PEX` `Tier1UiSafe` MCM literal counts.
 

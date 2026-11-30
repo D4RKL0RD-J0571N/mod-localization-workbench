@@ -182,6 +182,27 @@ When multiple dictionaries match at the same cascade level, the highest effectiv
 
 ### 3.5 Formalized 6-Level Matching Cascade (`N1`–`N6`)
 
+<p align="center">
+  <img src="assets/workbench-dictionary-nordic.png" alt="Nordic Theme Dictionary Manager showing Stacked .locdict Priority, Rigor Slider, and N5 Chips" width="100%">
+</p>
+
+```mermaid
+flowchart TD
+    In["Source Unit (FormKey, Rec:Sub, SemanticDomain, SourceText)"] --> N1{"N1: Exact Identity\nFormKey + Rec:Sub + Hash?"}
+    N1 -->|"99-100%"| Fill["Stage / Fill MT_SUGGESTED\n(Respects Threshold & HITL_GUARD)"]
+    N1 -->|"No"| N2{"N2: Exact Text + Same Domain?"}
+    N2 -->|"92-97%"| Fill
+    N2 -->|"No"| N3{"N3: Exact Text Global?"}
+    N3 -->|"82-90%"| Fill
+    N3 -->|"No"| N4{"N4: Structural Skeleton\nSigned Tokens + Slot Parity?"}
+    N4 -->|"Strict 1:1 Parity"| Fill
+    N4 -->|"Ambiguous Multi-Number"| N5["N5: Greedy 5->1 Gram Decomposition\n(dict_term_stats, High-Signal Domains)"]
+    N4 -->|"No"| N5
+    N5 --> Chips["Inspector Term Chips\n(Grammatical-Agreement Guard: No Overwrite)"]
+    Chips --> N6["N6: AI / MCP Prompt Grounding\nInject CANONICAL GAME TERMINOLOGY"]
+    N6 --> Cand["Stage into ai_candidates\n(PENDING_REVIEW)"]
+```
+
 Every candidate produced by the dictionary engine carries an explainable `DictionaryMatchResult` (`level`, `confidencePct`, `stabilityRatio`, `entropy`, `sourceDictId`, `semanticDomain`, `subSegmentHints[]`):
 
 | Level | Matching Rule | Base Confidence Range | Can Auto-Fill Target? | Role & Guardrails |

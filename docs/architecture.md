@@ -50,6 +50,10 @@ Dependencies flow strictly inward toward `ModTranslator.Domain`:
 
 ### 3.2 Modular `dockview-react` IDE Workspace
 
+<p align="center">
+  <img src="assets/workbench-dark-ide.png" alt="Dark Dockview IDE Workspace with Voice Audio Player and Protected Tag Editor" width="100%">
+</p>
+
 The workspace is hosted inside `WorkbenchDockHost` with 7 dockable, tabbable, and pop-out-capable panels:
 
 1. **`filters-rail` (Left Filter Rail):** Branch & Multi-Mod container scope, HITL state facets, Target Presence (`Empty`, `Translated`, `Same as Source`, `Has Tags`, `Has Pending AI`, `Queued for MCP`), Upstream Diff buckets, QA Severity counters, PEX safety tiers, and dynamic Record Signature pills.
@@ -64,6 +68,23 @@ The workspace is hosted inside `WorkbenchDockHost` with 7 dockable, tabbable, an
 7. **`book-preview` (Skyrim Book & Note Preview):** XSS-safe parchment renderer for `BOOK:DESC`, `CNAM`, and `NOTE` units supporting `<font face/size/color>`, `<p align>`, `<b>`/`<i>`/`<u>`, `<img src='img://Textures/...'>` placeholders, and paginated `[pagebreak]` navigation with Source vs. Target toggle.
 
 * **Saved Perspectives & Multi-Window Pop-Out:** 1-click layout presets (`Fast Translation`, `Review & QA`, `Multi-Mod & Dictionary`, `Consistency & Rules`) persisted per project UUID in `data/workspace.state.json` (alongside `selectedUnitId` and `checkedUnitIds`). Detached pop-out windows synchronize exclusively via `BroadcastChannel('mod-workbench-sync')` through the single primary C# `JsonRpcDispatcher`.
+
+<p align="center">
+  <img src="assets/workbench-book-parchment.png" alt="Parchment Theme with Live Skyrim Book Preview Dock Panel and Side-by-Side Rereading" width="100%">
+</p>
+
+### 3.3 Clean-Room Audio & Book Preview Dataflow
+
+```mermaid
+flowchart LR
+    Unit["Selected INFO or BOOK Unit"] --> Route{"Record Signature?"}
+    Route -->|"INFO Dialogue"| VLoc["VoiceFileLocator (Loose + .BSA Index)"]
+    VLoc -->|".FUZ / .XWM / .WAV"| Fuz["FuzAudioReader (Strip LIP + RIFF)"]
+    Fuz -->|"xWMA 0x0161 / 0x0162"| Mft["XwmaToWavTranscoder (Windows Media Foundation)"]
+    Mft -->|"16-bit PCM WAV + Peaks"| AudioUI["DialogueAudioPlayer + CPS Pacing"]
+    Route -->|"BOOK / NOTE"| Markup["skyrimBookMarkup.ts (XSS-Safe Parser)"]
+    Markup -->|"<font> + <p align> + [pagebreak]"| BookUI["Parchment BookPreviewPanel"]
+```
 
 ---
 
