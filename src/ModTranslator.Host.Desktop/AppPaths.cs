@@ -1,23 +1,19 @@
 using System.IO;
+using ModTranslator.Persistence.Sqlite;
 
 namespace ModTranslator.Host.Desktop;
 
 /// <summary>
-/// Resolves where the desktop host stores per-user runtime data. When a <c>portable.txt</c> marker sits
-/// next to the executable, everything stays inside the application folder so it can be moved or run
-/// from removable media without touching the user profile.
+/// Resolves where the desktop host stores per-user runtime data. Delegates to <see cref="AppDataPaths"/>
+/// so Desktop and CLI/MCP always resolve the exact same <c>workspace.state.json</c> location.
 /// </summary>
 internal static class AppPaths
 {
-    private const string PortableMarkerFileName = "portable.txt";
-
     /// <summary>True when the portable marker file ships beside the executable.</summary>
-    public static bool IsPortable => File.Exists(Path.Combine(AppContext.BaseDirectory, PortableMarkerFileName));
+    public static bool IsPortable => AppDataPaths.IsPortable;
 
     /// <summary>Root folder for WebView2 profile data and other per-user state.</summary>
-    public static string DataRoot => IsPortable
-        ? Path.Combine(AppContext.BaseDirectory, "data")
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ModLocalizationWorkbench");
+    public static string DataRoot => AppDataPaths.ResolveDataRoot();
 
     /// <summary>WebView2 user-data folder (cookies, local storage, cache).</summary>
     public static string WebViewUserData => Path.Combine(DataRoot, "WebView2");

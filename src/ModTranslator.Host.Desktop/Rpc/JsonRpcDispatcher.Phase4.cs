@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ModTranslator.Binary.Bethesda.Audio;
 using ModTranslator.Domain.Models;
 using ModTranslator.Persistence.Sqlite;
@@ -168,6 +169,82 @@ public sealed partial class JsonRpcDispatcher
         string hex8 = formKey[(colon + 1)..].PadLeft(8, '0');
         string voice = string.IsNullOrWhiteSpace(voiceType) ? "<VoiceType>" : voiceType;
         return $"sound\\voice\\{plugin}\\{voice}\\*_{hex8}_{Math.Max(1, subIdx + 1)}.fuz";
+    }
+
+    #endregion
+
+    #region Inbound MCP Queue & Config Ergonomics
+
+    private object SetMcpQueue(JsonElement p)
+    {
+        LocProjStore store = RequireStore();
+        string branch = store.ResolveBranchSlug(GetString(p, "branchSlug"));
+        bool queued = !p.TryGetProperty("queued", out var qEl) || qEl.GetBoolean();
+        string? note = p.TryGetProperty("note", out var nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() : null;
+        List<long> ids = p.TryGetProperty("unitIds", out var arr) && arr.ValueKind == JsonValueKind.Array
+            ? arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt64()).ToList()
+            : [];
+
+        (int updatedCount, int totalQueuedInBranch) = store.SetUnitsMcpQueue(branch, ids, queued, note);
+        return new { branchSlug = branch, updatedCount, totalQueuedInBranch };
+    }
+
+    private object ClearMcpQueue(JsonElement p)
+    {
+        LocProjStore store = RequireStore();
+        string branch = store.ResolveBranchSlug(GetString(p, "branchSlug"));
+        int clearedCount = store.ClearMcpQueue(branch);
+        return new { branchSlug = branch, clearedCount, totalQueuedInBranch = 0 };
+    }
+
+    private object GetLiveMcpSummary(JsonElement p)
+    {
+        LocProjStore store = RequireStore();
+        string branch = store.ResolveBranchSlug(GetString(p, "branchSlug"));
+        int queuedCount = store.GetQueuedMcpCount(branch);
+        var snippet = BuildMcpServerSnippet();
+        string antigravityPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".gemini", "config", "mcp_config.json");
+        return new { branchSlug = branch, queuedCount, snippet, antigravityConfigPath = antigravityPath };
+    }
+
+    private object WriteAntigravityMcpConfig()
+    {
+        string dbPath = _store?.DatabasePath ?? throw new InvalidOperationException("Open a .locproj workspace first.");
+        string selfExe = Environment.ProcessPath ?? string.Empty;
+        string cliExe = !string.IsNullOrWhiteSpace(selfExe) && File.Exists(selfExe) &&
+                        Path.GetFileName(selfExe).StartsWith("ModLocalizationWorkbench", StringComparison.OrdinalIgnoreCase)
+            ? selfExe
+            : Path.Combine(AppContext.BaseDirectory, "ModLocalizationWorkbench.exe");
+
+        string configDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "config");
+        Directory.CreateDirectory(configDir);
+        string configPath = Path.Combine(configDir, "mcp_config.json");
+
+        JsonObject root = new();
+        if (File.Exists(configPath))
+        {
+            File.Copy(configPath, configPath + ".bak", overwrite: true);
+            string existing = File.ReadAllText(configPath);
+            if (!string.IsNullOrWhiteSpace(existing))
+                root = JsonNode.Parse(existing)?.AsObject() ?? new JsonObject();
+        }
+
+        if (root["mcpServers"] is not JsonObject servers)
+        {
+            servers = new JsonObject();
+            root["mcpServers"] = servers;
+        }
+
+        servers["mod-localization-workbench"] = new JsonObject
+        {
+            ["command"] = cliExe,
+            ["args"] = new JsonArray("mcp-serve", "--proj", dbPath)
+        };
+
+        File.WriteAllText(configPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        return new { written = true, configPath, backupPath = File.Exists(configPath + ".bak") ? configPath + ".bak" : null };
     }
 
     #endregion

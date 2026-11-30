@@ -32,6 +32,8 @@ export interface GridToolbarProps {
   onCopyRowsTsv: () => void;
   onPasteTsv: () => void;
   onResetColumns: () => void;
+  onQueueSelectedForMcp: () => void;
+  onCopyMcpRefSelected: () => void;
   onPageChange: (offset: number) => void;
   onPageSizeChange: (size: number) => void;
 }
@@ -135,6 +137,8 @@ export function GridCommandToolbar(props: GridToolbarProps) {
         {props.selectedCount > 0 && (
           <>
             <span className="pill pill-mtsuggested">{props.selectedCount} sel</span>
+            <button type="button" className="btn btn-sm" onClick={props.onQueueSelectedForMcp} data-testid="grid-queue-mcp-btn">{t('mcp.queueUnit')}</button>
+            <button type="button" className="btn btn-sm" onClick={props.onCopyMcpRefSelected} data-testid="grid-copy-mcp-btn">{t('mcp.copyRef')}</button>
             <button type="button" className="btn btn-sm" onClick={props.onOpenDataOps}><Database size={11} /> Bulk</button>
             <button type="button" className="btn btn-sm" onClick={props.onClearSelection}>{t('editor.clear')}</button>
           </>

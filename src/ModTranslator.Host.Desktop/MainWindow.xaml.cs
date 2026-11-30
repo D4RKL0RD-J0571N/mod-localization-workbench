@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _mcpSyncTimer;
     private CoreWebView2Environment? _webViewEnv;
     private long _lastSeenCandidateId;
+    private int _lastSeenCandidateTotal;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -29,8 +30,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _dispatcher = new JsonRpcDispatcher(initialLocProjPath, EmitNotification, pendingPluginPath);
-        _lastSeenCandidateId = _dispatcher.PeekMaxCandidateId();
-        _mcpSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+        (_lastSeenCandidateId, _lastSeenCandidateTotal, _) = _dispatcher.PeekCandidateWatermark();
+        _mcpSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _mcpSyncTimer.Tick += OnMcpSyncTick;
 
         SourceInitialized += OnSourceInitialized;
@@ -42,17 +43,24 @@ public partial class MainWindow : Window
 
     private void OnMcpSyncTick(object? sender, EventArgs e)
     {
-        long latest = _dispatcher.PeekMaxCandidateId();
-        if (latest > _lastSeenCandidateId)
+        (long maxId, int totalCount, string latestJobId) = _dispatcher.PeekCandidateWatermark();
+        if (maxId > _lastSeenCandidateId)
         {
-            _lastSeenCandidateId = latest;
+            int newCount = Math.Max(1, totalCount - _lastSeenCandidateTotal);
+            _lastSeenCandidateId = maxId;
+            _lastSeenCandidateTotal = totalCount;
             string payload = JsonSerializer.Serialize(new
             {
                 jsonrpc = "2.0",
-                method = "host.externalCandidatesUpdated",
-                @params = new { maxCandidateId = latest }
+                method = "host.projectExternallyUpdated",
+                @params = new { reason = "ai_candidates", latestJobId, newCount, maxCandidateId = maxId }
             });
             EmitNotification(payload);
+        }
+        else if (maxId < _lastSeenCandidateId)
+        {
+            _lastSeenCandidateId = maxId;
+            _lastSeenCandidateTotal = totalCount;
         }
     }
 

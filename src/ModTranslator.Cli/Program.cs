@@ -84,7 +84,7 @@ public static class Program
     {
         if (args.Any(a => a is "--help" or "-h"))
         {
-            Console.WriteLine("Usage: ModLocalizationWorkbench mcp-serve --proj <path.locproj>");
+            Console.WriteLine("Usage: ModLocalizationWorkbench mcp-serve --proj <path.locproj> [--workspace-state <path>]");
             return 0;
         }
 
@@ -92,8 +92,9 @@ public static class Program
         if (!opts.TryGetValue("--proj", out string? projPath) || string.IsNullOrWhiteSpace(projPath))
             throw new ArgumentException("Missing required option: --proj <path.locproj>");
 
+        opts.TryGetValue("--workspace-state", out string? statePath);
         using LocProjStore store = new(projPath);
-        LocProjMcpServer server = new(store);
+        LocProjMcpServer server = new(store, workspaceStatePathOverride: statePath);
         Console.Error.WriteLine($"[MCP] Serving {Path.GetFileName(projPath)} over stdio...");
         Console.Error.Flush();
         server.RunAsync().GetAwaiter().GetResult();

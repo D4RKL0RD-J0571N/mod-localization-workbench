@@ -94,6 +94,10 @@ public static class SchemaInitializer
     {
         EnsureColumnExists(conn, "source_containers", "source_file_path", "TEXT");
         EnsureColumnExists(conn, "translation_units", "rereading_text", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, "translation_units", "queued_for_mcp", "INTEGER NOT NULL DEFAULT 0 CHECK (queued_for_mcp IN (0, 1))");
+        EnsureColumnExists(conn, "translation_units", "mcp_queue_note", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, "translation_units", "mcp_queued_at_utc", "TEXT");
+        ExecuteSql(conn, "CREATE INDEX IF NOT EXISTS idx_tu_branch_mcp_queue ON translation_units (branch_id, queued_for_mcp, unit_id) WHERE queued_for_mcp = 1;");
         MigrateAiBatchJobsIfNeeded(conn);
         MigrateSourceContainersIfNeeded(conn);
     }

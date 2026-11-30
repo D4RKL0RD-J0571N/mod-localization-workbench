@@ -12,7 +12,8 @@ public sealed partial class LocProjStore
         u.string_table_kind, u.pex_safety_tier, u.source_text, u.target_text, u.hitl_state,
         u.upstream_diff_status, u.previous_source_text, u.qa_severity, u.qa_report_json,
         u.speaker_form_key, u.quest_form_key, u.dial_form_key, u.fuz_duration_ms, u.reviewer_comment,
-        c.relative_path, u.updated_at_utc, u.rereading_text
+        c.relative_path, u.updated_at_utc, u.rereading_text,
+        u.queued_for_mcp, u.mcp_queue_note, u.mcp_queued_at_utc
         """;
 
     #region Virtualized Grid & Facet Queries
@@ -34,8 +35,11 @@ public sealed partial class LocProjStore
         Dictionary<string, int> diffCounts = LoadFacetCounts(branchId, "upstream_diff_status");
         Dictionary<string, int> qaCounts = LoadFacetCounts(branchId, "qa_severity");
         Dictionary<string, int> recordCounts = LoadFacetCounts(branchId, "record_sig");
+        int queuedMcpCount = ExecuteScalarInt(
+            "SELECT COUNT(*) FROM translation_units WHERE branch_id = $bid AND queued_for_mcp = 1;",
+            [new SqliteParameter("$bid", branchId)]);
 
-        return new UnitPageResult(total, rows, stateCounts, diffCounts, qaCounts, recordCounts);
+        return new UnitPageResult(total, rows, stateCounts, diffCounts, qaCounts, recordCounts, queuedMcpCount);
     }
 
     /// <summary>
@@ -352,6 +356,31 @@ public sealed partial class LocProjStore
             sb.Append("AND c.relative_path = $cpath ");
             p.Add(new SqliteParameter("$cpath", filter.ContainerPath));
         }
+
+        if (filter.OnlyQueuedForMcp)
+            sb.Append("AND u.queued_for_mcp = 1 ");
+
+        if (filter.UnitIds is { Count: > 0 })
+        {
+            string idHolders = string.Join(",", filter.UnitIds.Take(100).Select((id, idx) =>
+            {
+                string key = $"$uid{idx}";
+                p.Add(new SqliteParameter(key, id));
+                return key;
+            }));
+            sb.Append($"AND u.unit_id IN ({idHolders}) ");
+        }
+
+        if (filter.FormKeys is { Count: > 0 })
+        {
+            string fkHolders = string.Join(",", filter.FormKeys.Take(100).Select((fk, idx) =>
+            {
+                string key = $"$fk{idx}";
+                p.Add(new SqliteParameter(key, fk));
+                return key;
+            }));
+            sb.Append($"AND u.form_key IN ({fkHolders}) ");
+        }
     }
 
     private static void AppendTargetPresencePredicate(TargetPresenceFilter presence, StringBuilder sb)
@@ -490,7 +519,11 @@ public sealed partial class LocProjStore
         Enum.Parse<QaSeverity>(r.GetString(14), true), r.GetString(15),
         r.IsDBNull(16) ? null : r.GetString(16), r.IsDBNull(17) ? null : r.GetString(17),
         r.IsDBNull(18) ? null : r.GetString(18), r.IsDBNull(19) ? null : r.GetInt32(19),
-        r.GetString(20), r.GetString(21), r.GetString(22), r.FieldCount > 23 && !r.IsDBNull(23) ? r.GetString(23) : string.Empty);
+        r.GetString(20), r.GetString(21), r.GetString(22),
+        r.FieldCount > 23 && !r.IsDBNull(23) ? r.GetString(23) : string.Empty,
+        r.FieldCount > 24 && !r.IsDBNull(24) && r.GetInt32(24) == 1,
+        r.FieldCount > 25 && !r.IsDBNull(25) ? r.GetString(25) : string.Empty,
+        r.FieldCount > 26 && !r.IsDBNull(26) ? r.GetString(26) : null);
 
     private SpeakerProfileDto? LoadSpeakerProfile(long branchId, string? speakerFormKey)
     {
@@ -583,6 +616,30 @@ public sealed partial class LocProjStore
                 r.GetString(5), r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9)));
         }
         return list;
+    }
+
+    /// <summary>Returns the count of units currently queued for an external MCP agent in the given branch.</summary>
+    public int GetQueuedMcpCount(string? branchSlug = null)
+    {
+        long branchId = ResolveBranchId(branchSlug);
+        return ExecuteScalarInt(
+            "SELECT COUNT(*) FROM translation_units WHERE branch_id = $bid AND queued_for_mcp = 1;",
+            [new SqliteParameter("$bid", branchId)]);
+    }
+
+    /// <summary>Returns the latest <c>ai_candidates</c> summary for external MCP change detection.</summary>
+    public (long MaxCandidateId, int TotalCount, string LatestJobId) GetCandidateWatermark()
+    {
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT
+                COALESCE(MAX(candidate_id), 0),
+                COUNT(*),
+                COALESCE((SELECT job_id FROM ai_candidates ORDER BY candidate_id DESC LIMIT 1), '')
+            FROM ai_candidates;
+            """;
+        using SqliteDataReader r = cmd.ExecuteReader();
+        return r.Read() ? (r.GetInt64(0), r.GetInt32(1), r.GetString(2)) : (0L, 0, string.Empty);
     }
 
     /// <summary>Returns the highest <c>candidate_id</c> currently stored in <c>ai_candidates</c> (for external MCP refresh detection).</summary>

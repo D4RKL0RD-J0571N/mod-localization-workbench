@@ -16,6 +16,8 @@ interface LeftFilterRailProps {
   selectedContainer: string;
   targetPresence: TargetPresenceFilter;
   selectedPexTier: PexSafetyTier | 'all';
+  onlyQueuedForMcp: boolean;
+  queuedMcpCount: number;
   activeFilterCount: number;
   onSelectState: (v: HitlState | 'all') => void;
   onSelectDiff: (v: UpstreamDiffStatus | 'all') => void;
@@ -24,6 +26,8 @@ interface LeftFilterRailProps {
   onSelectContainer: (v: string) => void;
   onSelectTargetPresence: (v: TargetPresenceFilter) => void;
   onSelectPexTier: (v: PexSafetyTier | 'all') => void;
+  onToggleQueuedForMcp: () => void;
+  onClearMcpQueue: () => void;
   onResetFilters: () => void;
 }
 
@@ -86,6 +90,23 @@ export function LeftFilterRail(props: LeftFilterRailProps) {
             <option key={opt.key} value={opt.key}>{opt.label}</option>
           ))}
         </select>
+        <div style={{ display: 'flex', gap: 4, marginTop: 6, alignItems: 'center' }}>
+          <button
+            type="button"
+            className={`filter-item ${props.onlyQueuedForMcp ? 'active' : ''}`}
+            style={{ flex: 1 }}
+            onClick={props.onToggleQueuedForMcp}
+            data-testid="filter-mcp-queue"
+          >
+            <span>{t('mcp.queuedFilter')}</span>
+            <span className="mono" style={{ fontSize: 11 }}>{props.queuedMcpCount}</span>
+          </button>
+          {props.queuedMcpCount > 0 && (
+            <button type="button" className="btn btn-sm" onClick={props.onClearMcpQueue} title={t('mcp.clearQueue')}>
+              {t('mcp.clearBtn')}
+            </button>
+          )}
+        </div>
       </div>
 
       <div>

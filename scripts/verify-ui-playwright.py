@@ -231,13 +231,15 @@ MOCK_BRIDGE_JS = r"""
         }
         if (method === 'units.queryPage') {
           const q = (params?.searchQuery || '').toLowerCase();
-          const rows = q ? sampleRows.filter((r) => r.sourceText.toLowerCase().includes(q) || r.targetText.toLowerCase().includes(q)) : sampleRows;
+          let rows = q ? sampleRows.filter((r) => r.sourceText.toLowerCase().includes(q) || r.targetText.toLowerCase().includes(q)) : sampleRows;
+          if (params?.onlyQueuedForMcp) rows = rows.filter((r) => r.queuedForMcp);
           return respond(id, {
             totalMatched: rows.length, rows,
             stateCounts: { UNTRANSLATED: 1, MT_SUGGESTED: 1, NEEDS_REVIEW: 1, APPROVED: 1, LOCKED: 1 },
             diffCounts: { BASE: 1, SOURCE_MODIFIED: 1, ADDED: 1, UNCHANGED: 2 },
             qaCounts: { OK: 3, WARN: 1, ERROR: 1 },
-            recordCounts: { INFO: 1, BOOK: 1, SPEL: 1, PEX_: 2 }
+            recordCounts: { INFO: 1, BOOK: 1, SPEL: 1, PEX_: 2 },
+            queuedMcpCount: sampleRows.filter((r) => r.queuedForMcp).length
           });
         }
         if (method === 'units.getContextInspector') {
@@ -352,6 +354,17 @@ MOCK_BRIDGE_JS = r"""
         }
         if (method === 'audio.pickVoiceRoot') {
           return respond(id, { cancelled: false, addedRoot: 'Skyrim/Data', voiceSearchRoots: ['Skyrim/Data'] });
+        }
+        if (method === 'units.setMcpQueue') {
+          const ids = params?.unitIds || [];
+          const q = params?.queued !== false;
+          sampleRows.forEach((r) => { if (ids.includes(r.unitId)) r.queuedForMcp = q; });
+          const totalQueuedInBranch = sampleRows.filter((r) => r.queuedForMcp).length;
+          return respond(id, { branchSlug: params?.branchSlug || 'v2.0', updatedCount: ids.length, totalQueuedInBranch });
+        }
+        if (method === 'units.clearMcpQueue') {
+          sampleRows.forEach((r) => { r.queuedForMcp = false; });
+          return respond(id, { branchSlug: params?.branchSlug || 'v2.0', clearedCount: 1, totalQueuedInBranch: 0 });
         }
         return respond(id, { ok: true });
       }
@@ -499,6 +512,19 @@ def run_suite(url: str, shots_dir: Path | None) -> None:
                 page.locator(".grid-row").first.click()
                 page.wait_for_timeout(200)
                 page.locator(".dv-tab", has_text="Context & Audit").click()
+                page.wait_for_timeout(120)
+
+                # Inbound MCP Queue & AI Modal UX check
+                page.locator("[data-testid='editor-queue-mcp-btn']").click()
+                page.wait_for_timeout(180)
+                assert page.locator(".pill-mcp-queue", has_text="MCP").first.is_visible()
+                assert page.locator("[data-testid='filter-mcp-queue']").get_by_text("1", exact=True).is_visible()
+                page.get_by_role("button", name="AI", exact=True).click()
+                page.wait_for_timeout(150)
+                page.get_by_role("button", name="Inbound MCP Server (Antigravity / Claude)").click()
+                page.wait_for_timeout(150)
+                assert page.locator("[data-testid='modal-mcp-queue-badge']").get_by_text("Queued for MCP: 1 unit(s)").is_visible()
+                page.keyboard.press("Escape")
                 page.wait_for_timeout(120)
 
                 # Verify Dockview panels + N5 SubSegmentHintBar chips + Dictionaries dock tab + session persistence

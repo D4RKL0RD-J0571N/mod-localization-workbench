@@ -488,3 +488,11 @@ html, body, #root {
 }
 .voice-bar.played { background: var(--accent); }
 .voice-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 10.5px; color: var(--text-secondary); flex-wrap: wrap; }
+
+.pill-mcp-queue {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  font-size: 9.5px;
+  padding: 0 4px;
+}

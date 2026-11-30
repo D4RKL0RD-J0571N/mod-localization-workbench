@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using ModTranslator.Domain.Dictionaries;
 
+using ModTranslator.Persistence.Sqlite;
+
 namespace ModTranslator.Host.Desktop;
 
 /// <summary>Persisted per-tab filter/scroll snapshot stored inside <c>workspace.state.json</c>.</summary>
@@ -19,7 +21,8 @@ public sealed record WorkspaceTabState(
     string SortDirection = "ASC",
     int PageOffset = 0,
     long? SelectedUnitId = null,
-    double ScrollTopPx = 0);
+    double ScrollTopPx = 0,
+    IReadOnlyList<long>? CheckedUnitIds = null);
 
 /// <summary>Persisted UI layout and session state for one project, keyed by immutable <c>projectId</c>.</summary>
 public sealed record ProjectWorkspaceSession(
@@ -68,7 +71,7 @@ internal static class WorkspaceSessionStore
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
-    private static string SessionFilePath => Path.Combine(AppPaths.DataRoot, "workspace.state.json");
+    private static string SessionFilePath => AppDataPaths.ResolveWorkspaceStatePath();
 
     /// <summary>Loads <c>workspace.state.json</c> safely, falling back to clean defaults if missing or corrupt.</summary>
     public static WorkspaceSessionState Load()

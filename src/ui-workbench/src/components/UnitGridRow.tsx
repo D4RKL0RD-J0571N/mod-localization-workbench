@@ -58,7 +58,10 @@ export function UnitGridRow(props: UnitGridRowProps) {
         <input type="checkbox" checked={props.isChecked} onChange={() => props.onToggleCheck(row.unitId)} aria-label={`Select ${row.stableUnitKey}`} />
       </div>
       <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{props.rowNumber}</span>
-      <div><span className={`pill ${st.cls}`}>{row.hitlState === 'locked' && <Lock size={10} />}{st.text}</span></div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+        <span className={`pill ${st.cls}`}>{row.hitlState === 'locked' && <Lock size={10} />}{st.text}</span>
+        {row.queuedForMcp && <span className="pill pill-mcp-queue mono" title={row.mcpQueueNote || 'Queued for external MCP agent'}>MCP</span>}
+      </div>
       <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{row.diffStatus === 'sourceModified' ? 'MODIFIED' : row.diffStatus.toUpperCase()}</span>
       <span className="mono truncate grid-cell-selectable" title={`${row.formKey} (${row.edid})`}>{row.edid || row.formKey}</span>
       <span className="mono truncate grid-cell-selectable" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{row.recordSig}:{row.subrecordSig}</span>

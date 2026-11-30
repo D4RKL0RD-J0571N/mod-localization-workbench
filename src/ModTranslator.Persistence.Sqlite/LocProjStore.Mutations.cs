@@ -86,7 +86,8 @@ public sealed partial class LocProjStore
         string modelId,
         int totalUnits,
         int estInTok,
-        IReadOnlyList<(long UnitId, string Text, string Notes, bool QaPassed, string QaJson, int InTok, int OutTok)> items)
+        IReadOnlyList<(long UnitId, string Text, string Notes, bool QaPassed, string QaJson, int InTok, int OutTok)> items,
+        bool clearMcpQueue = false)
     {
         using SqliteTransaction tx = _conn.BeginTransaction();
         SetActorContext(ActorKind.AiGateway, $"{providerKind}:{modelId}", allowProtectedEdit: false, tx);
@@ -114,7 +115,77 @@ public sealed partial class LocProjStore
         }
 
         InsertCandidateRows(jobId, providerKind, modelId, items, now, tx);
+        if (clearMcpQueue && items.Count > 0)
+        {
+            using SqliteCommand clr = _conn.CreateCommand();
+            clr.Transaction = tx;
+            clr.CommandText = "UPDATE translation_units SET queued_for_mcp = 0, mcp_queue_note = '', mcp_queued_at_utc = NULL WHERE branch_id = $bid AND unit_id = $uid AND queued_for_mcp = 1;";
+            SqliteParameter pBid = clr.Parameters.Add("$bid", SqliteType.Integer);
+            SqliteParameter pUid = clr.Parameters.Add("$uid", SqliteType.Integer);
+            pBid.Value = branchId;
+            foreach (var item in items)
+            {
+                pUid.Value = item.UnitId;
+                clr.ExecuteNonQuery();
+            }
+        }
         tx.Commit();
+    }
+
+    /// <summary>
+    /// Marks or unmarks units in the persistent MCP external-agent queue without mutating <c>target_text</c> or <c>hitl_state</c>
+    /// (preserves <c>HITL_GUARD</c> immutability).
+    /// </summary>
+    public (int UpdatedCount, int TotalQueuedInBranch) SetUnitsMcpQueue(
+        string? branchSlug,
+        IReadOnlyList<long> unitIds,
+        bool queued,
+        string? note = null)
+    {
+        long branchId = ResolveBranchId(branchSlug);
+        int updated = 0;
+        if (unitIds.Count > 0)
+        {
+            string now = DateTime.UtcNow.ToString("O");
+            string cleanNote = note?.Trim() ?? string.Empty;
+            using SqliteTransaction tx = _conn.BeginTransaction();
+            using SqliteCommand cmd = _conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = queued
+                ? "UPDATE translation_units SET queued_for_mcp = 1, mcp_queue_note = $note, mcp_queued_at_utc = $now WHERE branch_id = $bid AND unit_id = $uid;"
+                : "UPDATE translation_units SET queued_for_mcp = 0, mcp_queue_note = '', mcp_queued_at_utc = NULL WHERE branch_id = $bid AND unit_id = $uid;";
+            SqliteParameter pBid = cmd.Parameters.Add("$bid", SqliteType.Integer);
+            SqliteParameter pUid = cmd.Parameters.Add("$uid", SqliteType.Integer);
+            pBid.Value = branchId;
+            if (queued)
+            {
+                cmd.Parameters.AddWithValue("$note", cleanNote);
+                cmd.Parameters.AddWithValue("$now", now);
+            }
+
+            foreach (long id in unitIds.Distinct())
+            {
+                pUid.Value = id;
+                updated += cmd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+        }
+
+        int totalQueued = ExecuteScalarInt(
+            "SELECT COUNT(*) FROM translation_units WHERE branch_id = $bid AND queued_for_mcp = 1;",
+            [new SqliteParameter("$bid", branchId)]);
+        return (updated, totalQueued);
+    }
+
+    /// <summary>Clears all <c>queued_for_mcp</c> flags in a branch.</summary>
+    public int ClearMcpQueue(string? branchSlug)
+    {
+        long branchId = ResolveBranchId(branchSlug);
+        using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = "UPDATE translation_units SET queued_for_mcp = 0, mcp_queue_note = '', mcp_queued_at_utc = NULL WHERE branch_id = $bid AND queued_for_mcp = 1;";
+        cmd.Parameters.AddWithValue("$bid", branchId);
+        return cmd.ExecuteNonQuery();
     }
 
     /// <summary>

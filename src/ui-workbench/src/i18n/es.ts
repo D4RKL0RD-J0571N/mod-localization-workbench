@@ -262,5 +262,13 @@ export const ES_STRINGS: Record<TranslationKey, string> = {
   'audio.refresh': 'Reescanear audios de voz',
   'audio.loop': 'Repetir línea de voz',
   'audio.loading': 'Buscando audio de voz en carpetas y archivos .BSA...',
-  'audio.notFound': 'No se encontró el archivo de voz. Añade la carpeta Data/ del mod o juego para escucharlo.'
+  'audio.notFound': 'No se encontró el archivo de voz. Añade la carpeta Data/ del mod o juego para escucharlo.',
+
+  // Cola MCP Externa y Prompt para Agente
+  'mcp.queuedFilter': 'En Cola MCP',
+  'mcp.clearQueue': 'Vaciar Cola MCP',
+  'mcp.clearBtn': 'Vaciar',
+  'mcp.queueUnit': 'Enviar a MCP',
+  'mcp.queuedUnit': 'En Cola MCP ✓',
+  'mcp.copyRef': 'Copiar Ref MCP'
 };

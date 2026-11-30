@@ -30,12 +30,14 @@ public sealed partial class LocProjMcpServer
     private readonly DeterministicQaLinter _qa = new();
     private readonly IReadOnlyList<ActiveDictionaryRef> _activeDictionaries;
     private readonly StackedDictionaryMatcher? _dictMatcher;
+    private readonly string _workspaceStatePath;
 
     public LocProjMcpServer(
         LocProjStore store,
         TextReader? input = null,
         TextWriter? output = null,
-        IReadOnlyList<ActiveDictionaryRef>? activeDictionaries = null)
+        IReadOnlyList<ActiveDictionaryRef>? activeDictionaries = null,
+        string? workspaceStatePathOverride = null)
     {
         _store = store;
         _input = input ?? new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
@@ -43,6 +45,7 @@ public sealed partial class LocProjMcpServer
         _activeDictionaries = activeDictionaries ?? DiscoverLocalDictionaries();
         if (_activeDictionaries.Count > 0)
             _dictMatcher = new StackedDictionaryMatcher(StackedDictionarySnapshot.Build(_activeDictionaries));
+        _workspaceStatePath = AppDataPaths.ResolveWorkspaceStatePath(workspaceStatePathOverride);
     }
 
     private static IReadOnlyList<ActiveDictionaryRef> DiscoverLocalDictionaries()
@@ -219,6 +222,7 @@ public sealed partial class LocProjMcpServer
     private object DispatchTool(string name, JsonElement args) => name switch
     {
         "get_project_summary" => _store.GetProjectSummary(),
+        "get_active_selection" => RunGetActiveSelectionTool(args),
         "search_units" => RunSearchTool(args),
         "get_unit_context" => _store.GetUnitInspector(_store.ResolveBranchSlug(GetStr(args, "branchSlug")), GetRequiredLong(args, "unitId", "unit_id")),
         "get_batch_for_translation" or "get_untranslated_batch" => RunGetBatchTool(args),

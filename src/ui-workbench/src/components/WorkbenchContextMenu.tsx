@@ -12,6 +12,8 @@ interface ContextMenuProps {
   onFillDownSelected: () => void;
   onCopyRowsTsv: (unit?: TranslationUnitRowDto) => void;
   onPasteTsv: () => void;
+  onToggleMcpQueue?: (unit: TranslationUnitRowDto) => void;
+  onCopyMcpRef?: (unit: TranslationUnitRowDto) => void;
 }
 
 function copyText(value: string, onClose: () => void): void {
@@ -70,6 +72,16 @@ export function WorkbenchContextMenu(props: ContextMenuProps) {
           <MenuAction label="Edit Target Inline" shortcut="F2" disabled={unit.pexSafetyTier === 'tier3StructuralLocked' || unit.hitlState === 'locked'} onClick={() => { props.onStartInlineEdit(unit); props.onClose(); }} />
           <MenuAction label="Propagate to Identical Sources" disabled={!unit.targetText && !unit.sourceText} onClick={() => { props.onPropagateFromUnit(unit); props.onClose(); }} />
           {props.selectedCount >= 2 && <MenuAction label={`Fill Down (${props.selectedCount} checked)`} shortcut="Ctrl+D" onClick={() => { props.onFillDownSelected(); props.onClose(); }} />}
+          {props.onToggleMcpQueue && (
+            <MenuAction
+              label={unit.queuedForMcp ? 'Remove from MCP Queue' : 'Queue for External AI (MCP)'}
+              disabled={unit.pexSafetyTier === 'tier3StructuralLocked' || unit.hitlState === 'locked'}
+              onClick={() => { props.onToggleMcpQueue?.(unit); props.onClose(); }}
+            />
+          )}
+          {props.onCopyMcpRef && (
+            <MenuAction label="Copy MCP Reference / Prompt" onClick={() => { props.onCopyMcpRef?.(unit); props.onClose(); }} />
+          )}
           <div className="ctx-sep" />
         </>
       )}

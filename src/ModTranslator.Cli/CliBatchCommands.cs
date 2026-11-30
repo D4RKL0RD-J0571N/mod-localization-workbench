@@ -68,8 +68,9 @@ public static class CliBatchCommands
 
         string projPath = RequireOption(opts, "--proj");
         string tool = RequireOption(opts, "--tool");
+        opts.TryGetValue("--workspace-state", out string? statePath);
         using LocProjStore store = new(projPath);
-        LocProjMcpServer server = new(store);
+        LocProjMcpServer server = new(store, workspaceStatePathOverride: statePath);
         string rawArgs = opts.TryGetValue("--args-file", out string? argsFile)
             ? File.ReadAllText(argsFile)
             : opts.GetValueOrDefault("--args", "{}");

@@ -56,6 +56,8 @@ interface VirtualizedUnitGridProps {
   onCopyRowsTsv: (unit?: TranslationUnitRowDto) => Promise<void>;
   onPasteTsv: () => Promise<void>;
   onUndo: () => Promise<void>;
+  onQueueForMcp: (unitIds: number[], queued: boolean) => Promise<void>;
+  onCopyMcpRef: (units: TranslationUnitRowDto[]) => void;
   onRowContextMenu: (unit: TranslationUnitRowDto, e: ReactMouseEvent) => void;
   onPageChange: (offset: number) => void;
   onPageSizeChange: (size: number) => void;
@@ -117,7 +119,10 @@ export function VirtualizedUnitGrid(props: VirtualizedUnitGridProps) {
         onOpenDataOps={props.onOpenDataOps} onUndo={() => void props.onUndo()}
         onCopySourceApproveSelected={() => void props.onCopySourceApprove(interaction.getCheckedOrActive())}
         onPropagateSameSource={() => void props.onPropagateSameSource()} onCopyRowsTsv={() => void props.onCopyRowsTsv(activeUnit)}
-        onPasteTsv={() => void props.onPasteTsv()} onResetColumns={resetColumns} onPageChange={props.onPageChange} onPageSizeChange={props.onPageSizeChange}
+        onPasteTsv={() => void props.onPasteTsv()} onResetColumns={resetColumns}
+        onQueueSelectedForMcp={() => void props.onQueueForMcp(interaction.getCheckedOrActive().map((u) => u.unitId), true)}
+        onCopyMcpRefSelected={() => props.onCopyMcpRef(interaction.getCheckedOrActive())}
+        onPageChange={props.onPageChange} onPageSizeChange={props.onPageSizeChange}
       />
 
       {props.containers && props.containers.length > 1 && props.onSelectContainer && (

@@ -9,6 +9,7 @@ import type {
   UnitContextInspectorDto, UnitPageResult, UnitQueryFilter, UpstreamDiffStatus
 } from './types/workbench';
 import { formatLocaleCode } from './constants/languages';
+import { buildBatchMcpPrompt, buildSingleUnitMcpPrompt } from './utils/mcpPrompt';
 import { I18nProvider } from './i18n/I18nContext';
 import { useAppSettings } from './hooks/useAppSettings';
 import { useWorkspaceSession } from './hooks/useWorkspaceSession';
@@ -110,6 +111,7 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
   const [selectedContainer, setSelectedContainer] = useState('');
   const [targetPresence, setTargetPresence] = useState<TargetPresenceFilter>('all');
   const [selectedPexTier, setSelectedPexTier] = useState<PexSafetyTier | 'all'>('all');
+  const [onlyQueuedForMcp, setOnlyQueuedForMcp] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMode, setSearchMode] = useState<SearchMode>('smart');
   const [searchScope, setSearchScope] = useState<SearchScope>('all');
@@ -203,11 +205,12 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
         sortField,
         sortDirection,
         pageOffset,
-        selectedUnitId: inspector?.unit.unitId ?? null
+        selectedUnitId: inspector?.unit.unitId ?? null,
+        checkedUnitIds: Array.from(selectedIds).slice(0, 500)
       }],
       activeTabId: 'tab-all'
     });
-  }, [project, branchSlug, perspective, selectedContainer, searchQuery, searchMode, searchScope, selectedState, sortField, sortDirection, pageOffset, inspector?.unit.unitId, session]);
+  }, [project, branchSlug, perspective, selectedContainer, searchQuery, searchMode, searchScope, selectedState, sortField, sortDirection, pageOffset, inspector?.unit.unitId, selectedIds, session]);
 
   // Evaluate live N1–N5 dictionary match & N5 word chips for the selected unit
   useEffect(() => {
@@ -278,8 +281,9 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
     sortField, sortDirection, searchMode, searchScope, caseSensitive, targetPresence,
     pexSafetyTiers: selectedPexTier === 'all' ? null : [selectedPexTier],
     identityFilter: identityFilter || null, recordFilter: recordFilter || null,
-    sourceFilter: sourceFilter || null, targetFilter: targetFilter || null
-  }), [branchSlug, pageOffset, pageSize, selectedState, selectedDiff, selectedQa, selectedRecordSig, selectedContainer, searchQuery, sortField, sortDirection, searchMode, searchScope, caseSensitive, targetPresence, selectedPexTier, identityFilter, recordFilter, sourceFilter, targetFilter]);
+    sourceFilter: sourceFilter || null, targetFilter: targetFilter || null,
+    onlyQueuedForMcp
+  }), [branchSlug, pageOffset, pageSize, selectedState, selectedDiff, selectedQa, selectedRecordSig, selectedContainer, searchQuery, sortField, sortDirection, searchMode, searchScope, caseSensitive, targetPresence, selectedPexTier, identityFilter, recordFilter, sourceFilter, targetFilter, onlyQueuedForMcp]);
 
   const refreshGrid = useCallback(async () => {
     if (!project || !branchSlug) return;
@@ -327,8 +331,9 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
     } else if (method === 'host.progress') {
       const p = params as { message?: string; current?: number; total?: number };
       if (p.message) notify('info', p.total ? `${p.message} (${p.current ?? 0}/${p.total})` : p.message);
-    } else if (method === 'host.externalCandidatesUpdated') {
-      notify('info', 'External MCP staged new AI candidates for review.');
+    } else if (method === 'host.projectExternallyUpdated' || method === 'host.externalCandidatesUpdated') {
+      const p = (params ?? {}) as { newCount?: number };
+      notify('info', `MCP agent staged ${p.newCount ?? 1} translation candidate(s) for review.`);
       void refreshGrid();
       if (inspector) void actions.reloadInspector(inspector.unit.unitId);
     } else if (method === 'host.filesDropped') {
@@ -379,11 +384,43 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
     setContextMenu({ x: e.clientX, y: e.clientY, selectedText: window.getSelection()?.toString().trim() ?? '', unit });
   };
 
-  const activeFilterCount = [selectedState !== 'all', selectedDiff !== 'all', selectedQa !== 'all', Boolean(selectedRecordSig), Boolean(selectedContainer), targetPresence !== 'all', selectedPexTier !== 'all', Boolean(searchQuery), Boolean(identityFilter), Boolean(recordFilter), Boolean(sourceFilter), Boolean(targetFilter)].filter(Boolean).length;
+  const activeFilterCount = [selectedState !== 'all', selectedDiff !== 'all', selectedQa !== 'all', Boolean(selectedRecordSig), Boolean(selectedContainer), targetPresence !== 'all', selectedPexTier !== 'all', onlyQueuedForMcp, Boolean(searchQuery), Boolean(identityFilter), Boolean(recordFilter), Boolean(sourceFilter), Boolean(targetFilter)].filter(Boolean).length;
   const resetFilters = () => {
     setSelectedState('all'); setSelectedDiff('all'); setSelectedQa('all'); setSelectedRecordSig('');
-    setSelectedContainer(''); setTargetPresence('all'); setSelectedPexTier('all'); setSearchQuery('');
+    setSelectedContainer(''); setTargetPresence('all'); setSelectedPexTier('all'); setOnlyQueuedForMcp(false); setSearchQuery('');
     setIdentityFilter(''); setRecordFilter(''); setSourceFilter(''); setTargetFilter(''); setPageOffset(0);
+  };
+
+  const handleSetMcpQueue = async (unitIds: number[], queued: boolean) => {
+    if (!branchSlug || unitIds.length === 0) return;
+    try {
+      const r = await callRpc<{ updatedCount: number; totalQueuedInBranch: number }>('units.setMcpQueue', { branchSlug, unitIds, queued });
+      notify('success', queued
+        ? `Queued ${r.updatedCount} unit(s) for MCP (${r.totalQueuedInBranch} total in queue).`
+        : `Removed ${r.updatedCount} unit(s) from MCP queue.`);
+      await refreshGrid();
+      if (inspector && unitIds.includes(inspector.unit.unitId)) await actions.reloadInspector(inspector.unit.unitId);
+    } catch (e) { notify('error', errMsg(e)); }
+  };
+
+  const handleClearMcpQueue = async () => {
+    if (!branchSlug) return;
+    try {
+      const r = await callRpc<{ clearedCount: number }>('units.clearMcpQueue', { branchSlug });
+      setOnlyQueuedForMcp(false);
+      notify('info', `Cleared ${r.clearedCount} unit(s) from MCP queue.`);
+      await refreshGrid();
+      if (inspector) await actions.reloadInspector(inspector.unit.unitId);
+    } catch (e) { notify('error', errMsg(e)); }
+  };
+
+  const handleCopyMcpRef = (units: TranslationUnitRowDto[]) => {
+    if (!branchSlug || units.length === 0) return;
+    const text = units.length === 1
+      ? buildSingleUnitMcpPrompt(branchSlug, units[0])
+      : buildBatchMcpPrompt(branchSlug, units.map((u) => u.unitId), false);
+    void navigator.clipboard.writeText(text);
+    notify('success', `Copied MCP reference for ${units.length} unit(s).`);
   };
 
   const activeBranch = project?.branches.find((b) => b.branchSlug === branchSlug);
@@ -397,11 +434,15 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
         containers={activeBranch?.containers ?? []}
         stateCounts={page.stateCounts} diffCounts={page.diffCounts} qaCounts={page.qaCounts} recordCounts={page.recordCounts ?? {}}
         selectedState={selectedState} selectedDiff={selectedDiff} selectedQa={selectedQa} selectedRecordSig={selectedRecordSig}
-        selectedContainer={selectedContainer} targetPresence={targetPresence} selectedPexTier={selectedPexTier} activeFilterCount={activeFilterCount}
+        selectedContainer={selectedContainer} targetPresence={targetPresence} selectedPexTier={selectedPexTier}
+        onlyQueuedForMcp={onlyQueuedForMcp} queuedMcpCount={page.queuedMcpCount ?? 0} activeFilterCount={activeFilterCount}
         onSelectState={(v) => { setSelectedState(v); setPageOffset(0); }} onSelectDiff={(v) => { setSelectedDiff(v); setPageOffset(0); }}
         onSelectQa={(v) => { setSelectedQa(v); setPageOffset(0); }} onSelectRecordSig={(v) => { setSelectedRecordSig(v); setPageOffset(0); }}
         onSelectContainer={(v) => { setSelectedContainer(v); setPageOffset(0); }} onSelectTargetPresence={(v) => { setTargetPresence(v); setPageOffset(0); }}
-        onSelectPexTier={(v) => { setSelectedPexTier(v); setPageOffset(0); }} onResetFilters={resetFilters}
+        onSelectPexTier={(v) => { setSelectedPexTier(v); setPageOffset(0); }}
+        onToggleQueuedForMcp={() => { setOnlyQueuedForMcp((v) => !v); setPageOffset(0); }}
+        onClearMcpQueue={() => void handleClearMcpQueue()}
+        onResetFilters={resetFilters}
       />
     ),
     renderGrid: () => (
@@ -441,6 +482,8 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
         onCopyRowsTsv={actions.copyRowsTsv}
         onPasteTsv={actions.pasteFromClipboard}
         onUndo={actions.undoLast}
+        onQueueForMcp={handleSetMcpQueue}
+        onCopyMcpRef={handleCopyMcpRef}
         onRowContextMenu={(u, e) => { e.stopPropagation(); openContextMenu(e, u); }}
         onPageChange={setPageOffset}
         onPageSizeChange={(sz) => { setPageSize(sz); setPageOffset(0); }}
@@ -484,6 +527,8 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
             await actions.reloadInspector(unitId);
           } catch (e) { notify('error', errMsg(e)); }
         }}
+        onToggleMcpQueue={(u) => handleSetMcpQueue([u.unitId], !u.queuedForMcp)}
+        onCopyMcpRef={(u) => handleCopyMcpRef([u])}
         onSave={actions.saveUnit} onSetState={actions.setHitlState}
       />
     ),
@@ -664,6 +709,8 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
         onFillDownSelected={() => void actions.fillDown()}
         onCopyRowsTsv={(u) => void actions.copyRowsTsv(u)}
         onPasteTsv={() => void actions.pasteFromClipboard()}
+        onToggleMcpQueue={(u) => void handleSetMcpQueue([u.unitId], !u.queuedForMcp)}
+        onCopyMcpRef={(u) => handleCopyMcpRef([u])}
       />
 
       {quickSetup.open && (
@@ -702,6 +749,8 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
           sourceLocale={project.sourceLocale}
           targetLocale={project.targetLocale}
           availableRecordSigs={Object.keys(page.recordCounts ?? {}).sort()}
+          queuedMcpCount={page.queuedMcpCount ?? 0}
+          onNotify={notify}
           onClose={() => setShowAiModal(false)}
           onPreflight={(cfg) => callRpc<AiPreflightEstimate>('ai.preflightEstimate', cfg)}
           onStartBatch={async (cfg) => {

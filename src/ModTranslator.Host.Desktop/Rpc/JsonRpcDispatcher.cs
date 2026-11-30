@@ -46,11 +46,11 @@ public sealed partial class JsonRpcDispatcher : IDisposable
 
     public void Dispose() => _store?.Dispose();
 
-    /// <summary>Returns the latest <c>ai_candidates.candidate_id</c> if a project is open, or <c>0</c>.</summary>
-    internal long PeekMaxCandidateId()
+    /// <summary>Returns the latest <c>ai_candidates</c> watermark if a project is open, or empty.</summary>
+    internal (long MaxCandidateId, int TotalCount, string LatestJobId) PeekCandidateWatermark()
     {
-        try { return _store?.GetMaxCandidateId() ?? 0; }
-        catch { return 0; }
+        try { return _store?.GetCandidateWatermark() ?? (0L, 0, string.Empty); }
+        catch { return (0L, 0, string.Empty); }
     }
 
     #endregion
@@ -144,6 +144,10 @@ public sealed partial class JsonRpcDispatcher : IDisposable
         "units.saveEdit" => SaveEdit(p),
         "units.setHitlState" => SetHitlState(p),
         "units.undo" => UndoLastOperation(p),
+        "units.setMcpQueue" => SetMcpQueue(p),
+        "units.clearMcpQueue" => ClearMcpQueue(p),
+        "session.getLiveMcpSummary" => GetLiveMcpSummary(p),
+        "ai.writeAntigravityMcpConfig" => WriteAntigravityMcpConfig(),
         "data.findReplace" => ExecuteFindReplace(p),
         "data.batchClean" => ExecuteBatchClean(p),
         "data.bulkTransition" => ExecuteBulkTransition(p),

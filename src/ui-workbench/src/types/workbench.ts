@@ -234,6 +234,7 @@ export interface WorkspaceTabState {
   pageOffset: number;
   selectedUnitId?: number | null;
   scrollTopPx?: number;
+  checkedUnitIds?: number[];
 }
 
 export interface ProjectWorkspaceSession {
@@ -292,6 +293,9 @@ export interface TranslationUnitRowDto {
   containerPath: string;
   updatedAtUtc: string;
   rereadingText?: string;
+  queuedForMcp?: boolean;
+  mcpQueueNote?: string;
+  mcpQueuedAtUtc?: string | null;
 }
 
 export interface UnitQueryFilter {
@@ -315,6 +319,7 @@ export interface UnitQueryFilter {
   recordFilter?: string | null;
   sourceFilter?: string | null;
   targetFilter?: string | null;
+  onlyQueuedForMcp?: boolean;
 }
 
 export interface UnitPageResult {
@@ -324,6 +329,7 @@ export interface UnitPageResult {
   diffCounts: Record<string, number>;
   qaCounts: Record<string, number>;
   recordCounts?: Record<string, number>;
+  queuedMcpCount?: number;
 }
 
 export interface UnitContextInspectorDto {

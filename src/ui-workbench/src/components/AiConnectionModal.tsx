@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, Terminal, Wifi } from 'lucide-react';
+import { Check, Copy, RefreshCw, Terminal, Wifi, Wrench } from 'lucide-react';
 import { callRpc } from '../rpc/bridge';
 import type { AiConnectionProbeResult, AiPreflightEstimate, DetectedAiEndpointDto, McpToolInfoDto } from '../types/workbench';
+import { buildBatchMcpPrompt } from '../utils/mcpPrompt';
 
 interface AiConnectionModalProps {
   branchSlug: string;
   sourceLocale: string;
   targetLocale: string;
   availableRecordSigs: string[];
+  queuedMcpCount: number;
+  onNotify?: (kind: 'info' | 'success' | 'warn' | 'error', msg: string) => void;
   onClose: () => void;
   onPreflight: (cfg: Record<string, unknown>) => Promise<AiPreflightEstimate>;
   onStartBatch: (cfg: Record<string, unknown>) => Promise<void>;
@@ -18,9 +21,13 @@ function DetectedEndpointsStrip({ detected, loading, onSelect }: {
 }) {
   return (
     <div className="card">
-      <div className="section-label">
-        <span>Auto-Detected Runtimes, API Keys &amp; CLIs ({detected.filter((d) => d.isOnline).length} Ready)</span>
+      <div className="section-label" style={{ marginBottom: 2 }}>
+        <span>Outbound AI Runtimes, API Keys &amp; CLIs ({detected.filter((d) => d.isOnline).length} Ready)</span>
         {loading && <span className="mono">Scanning...</span>}
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
+        Providers that Mod Localization Workbench calls directly when you click <strong>Run Candidate Batch</strong>.
+        External IDE agents (Antigravity, Claude Desktop, Cursor) connect <em>into</em> the Workbench via <strong>Inbound MCP Server</strong>.
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {detected.map((d) => (
@@ -41,31 +48,115 @@ function DetectedEndpointsStrip({ detected, loading, onSelect }: {
   );
 }
 
-function McpServerBridgeCard() {
+const MCP_CLIENT_GUIDES: Record<'antigravity' | 'claude' | 'cursor' | 'generic', { label: string; configPath: string; hint: string }> = {
+  antigravity: {
+    label: 'Antigravity',
+    configPath: '~/.gemini/config/mcp_config.json',
+    hint: 'After saving or pasting into mcp_config.json, click MCP Servers → Refresh inside Antigravity.'
+  },
+  claude: {
+    label: 'Claude Desktop',
+    configPath: '%APPDATA%\\Claude\\claude_desktop_config.json',
+    hint: 'Paste into claude_desktop_config.json and restart Claude Desktop to attach the MCP tools.'
+  },
+  cursor: {
+    label: 'Cursor IDE',
+    configPath: '~/.cursor/mcp.json',
+    hint: 'Paste into Cursor mcp.json and toggle the server on in Cursor Settings → MCP.'
+  },
+  generic: {
+    label: 'Generic stdio',
+    configPath: 'MCP stdio client config',
+    hint: 'Any MCP 2024-11-05 stdio client can spawn ModLocalizationWorkbench.exe mcp-serve --proj <path.locproj>.'
+  }
+};
+
+function McpServerBridgeCard({ branchSlug, queuedMcpCount, onNotify }: {
+  branchSlug: string;
+  queuedMcpCount: number;
+  onNotify?: (kind: 'info' | 'success' | 'warn' | 'error', msg: string) => void;
+}) {
   const [snippet, setSnippet] = useState<{ databasePath: string; configJson: string } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [client, setClient] = useState<'antigravity' | 'claude' | 'cursor' | 'generic'>('antigravity');
+  const [copied, setCopied] = useState<'json' | 'prompt' | null>(null);
+  const [writingCfg, setWritingCfg] = useState(false);
 
   useEffect(() => {
     void callRpc<{ databasePath: string; configJson: string }>('ai.getMcpServerSnippet').then(setSnippet);
   }, []);
 
+  const guide = MCP_CLIENT_GUIDES[client];
+
+  const writeAntigravityConfig = async () => {
+    setWritingCfg(true);
+    try {
+      const r = await callRpc<{ configPath: string }>('ai.writeAntigravityMcpConfig');
+      onNotify?.('success', `Updated ${r.configPath}. Click MCP Servers → Refresh in Antigravity.`);
+    } catch (e) {
+      onNotify?.('error', e instanceof Error ? e.message : String(e));
+    } finally {
+      setWritingCfg(false);
+    }
+  };
+
   return (
-    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-        Run Mod Localization Workbench as a local <strong>MCP stdio Server</strong> so external AI CLIs or IDE agents can inspect quests/dialogue and submit QA-checked candidates without ever overwriting human-approved rows.
+    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="inbound-mcp-card">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ fontSize: 12, color: 'var(--text-secondary)', flex: 1 }}>
+          External AI IDEs connect <strong>INTO</strong> this Workbench via <code>mcp-serve</code>.
+          They do not appear under Outbound Runtimes — configure your IDE once below, then use <strong>Queue MCP</strong> or <strong>Copy MCP Ref</strong> on any string.
+        </div>
+        <span className="pill pill-mcp-queue mono" data-testid="modal-mcp-queue-badge">
+          Queued for MCP: {queuedMcpCount} unit(s)
+        </span>
       </div>
-      <pre className="source-box mono" style={{ maxHeight: 170, fontSize: 11, margin: 0 }}>{snippet?.configJson ?? 'Loading...'}</pre>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-        <button className="btn btn-sm btn-primary" disabled={!snippet} onClick={() => {
-          if (snippet) { void navigator.clipboard.writeText(snippet.configJson); setCopied(true); }
-        }}>{copied ? 'Copied JSON!' : 'Copy MCP Config'}</button>
+
+      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+        {(Object.keys(MCP_CLIENT_GUIDES) as Array<keyof typeof MCP_CLIENT_GUIDES>).map((k) => (
+          <button key={k} type="button" className={`btn btn-sm ${client === k ? 'btn-primary' : ''}`} onClick={() => setClient(k)}>
+            {MCP_CLIENT_GUIDES[k].label}
+          </button>
+        ))}
+        <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 'auto' }}>{guide.configPath}</span>
+      </div>
+
+      <pre className="source-box mono" style={{ maxHeight: 150, fontSize: 11, margin: 0 }}>{snippet?.configJson ?? 'Loading...'}</pre>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{guide.hint}</div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => {
+            const prompt = queuedMcpCount > 0
+              ? buildBatchMcpPrompt(branchSlug, [], true)
+              : `Inspect my active selection in Mod Localization Workbench via get_active_selection, validate_translation_qa, and submit_translation_candidates.`;
+            void navigator.clipboard.writeText(prompt);
+            setCopied('prompt');
+          }}
+        >
+          <Copy size={12} /> {copied === 'prompt' ? 'Copied Prompt!' : 'Copy Agent Prompt'}
+        </button>
+
+        <div style={{ display: 'flex', gap: 6 }}>
+          {client === 'antigravity' && (
+            <button type="button" className="btn btn-sm" disabled={writingCfg} onClick={() => void writeAntigravityConfig()}>
+              <Wrench size={12} /> {writingCfg ? 'Writing...' : 'Write Antigravity MCP Config'}
+            </button>
+          )}
+          <button className="btn btn-sm btn-primary" disabled={!snippet} onClick={() => {
+            if (snippet) { void navigator.clipboard.writeText(snippet.configJson); setCopied('json'); }
+          }}>
+            {copied === 'json' ? <><Check size={12} /> Copied JSON!</> : 'Copy MCP Config'}
+          </button>
+        </div>
       </div>
     </div>
   );
 }
 
 /** Dynamic AI / CLI / MCP Connection & Batch Pre-Flight Modal. */
-export function AiConnectionModal({ branchSlug, sourceLocale, targetLocale, availableRecordSigs, onClose, onPreflight, onStartBatch }: AiConnectionModalProps) {
+export function AiConnectionModal({ branchSlug, sourceLocale, targetLocale, availableRecordSigs, queuedMcpCount, onNotify, onClose, onPreflight, onStartBatch }: AiConnectionModalProps) {
   const [mode, setMode] = useState<'http' | 'cli' | 'mcpClient' | 'mcpServer'>('http');
   const [providerKind, setProviderKind] = useState('lmStudio');
   const [endpointUrl, setEndpointUrl] = useState('http://127.0.0.1:1234/v1');
@@ -159,13 +250,15 @@ export function AiConnectionModal({ branchSlug, sourceLocale, targetLocale, avai
         <DetectedEndpointsStrip detected={detected} loading={busy} onSelect={applyDetected} />
 
         <div className="tabs-bar">
-          <button className={`tab-btn ${mode === 'http' ? 'active' : ''}`} onClick={() => setMode('http')}>HTTP / Local Server</button>
-          <button className={`tab-btn ${mode === 'cli' ? 'active' : ''}`} onClick={() => setMode('cli')}>CLI Agent</button>
-          <button className={`tab-btn ${mode === 'mcpClient' ? 'active' : ''}`} onClick={() => setMode('mcpClient')}>MCP Client (stdio)</button>
-          <button className={`tab-btn ${mode === 'mcpServer' ? 'active' : ''}`} onClick={() => setMode('mcpServer')}>Expose MCP Server</button>
+          <button className={`tab-btn ${mode === 'http' ? 'active' : ''}`} onClick={() => setMode('http')}>Outbound HTTP / Local</button>
+          <button className={`tab-btn ${mode === 'cli' ? 'active' : ''}`} onClick={() => setMode('cli')}>Outbound CLI</button>
+          <button className={`tab-btn ${mode === 'mcpClient' ? 'active' : ''}`} onClick={() => setMode('mcpClient')}>Outbound MCP</button>
+          <button className={`tab-btn ${mode === 'mcpServer' ? 'active' : ''}`} onClick={() => setMode('mcpServer')}>
+            Inbound MCP Server (Antigravity / Claude)
+          </button>
         </div>
 
-        {mode === 'mcpServer' ? <McpServerBridgeCard /> : (
+        {mode === 'mcpServer' ? <McpServerBridgeCard branchSlug={branchSlug} queuedMcpCount={queuedMcpCount} onNotify={onNotify} /> : (
           <>
             {mode === 'http' && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>

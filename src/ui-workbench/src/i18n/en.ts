@@ -260,7 +260,15 @@ export const EN_STRINGS = {
   'audio.refresh': 'Re-scan voice files',
   'audio.loop': 'Loop voice line',
   'audio.loading': 'Searching loose folders and .BSA archives for voice audio...',
-  'audio.notFound': 'No matching voice file found yet. Add your mod or Skyrim Data/ folder to listen.'
+  'audio.notFound': 'No matching voice file found yet. Add your mod or Skyrim Data/ folder to listen.',
+
+  // Inbound MCP Queue & Agent Prompt UX
+  'mcp.queuedFilter': 'Queued for MCP',
+  'mcp.clearQueue': 'Clear MCP Queue',
+  'mcp.clearBtn': 'Clear',
+  'mcp.queueUnit': 'Queue MCP',
+  'mcp.queuedUnit': 'Queued MCP ✓',
+  'mcp.copyRef': 'Copy MCP Ref'
 } as const;
 
 export type TranslationKey = keyof typeof EN_STRINGS;

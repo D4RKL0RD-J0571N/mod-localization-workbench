@@ -49,7 +49,10 @@ public sealed record TranslationUnitRowDto(
     string ReviewerComment,
     string ContainerPath,
     string UpdatedAtUtc,
-    string RereadingText = "");
+    string RereadingText = "",
+    bool QueuedForMcp = false,
+    string McpQueueNote = "",
+    string? McpQueuedAtUtc = null);
 
 /// <summary>
 /// Single deterministic QA issue emitted by <see cref="Qa.DeterministicQaLinter"/>.
@@ -82,7 +85,10 @@ public sealed record UnitQueryFilter(
     string? IdentityFilter = null,
     string? RecordFilter = null,
     string? SourceFilter = null,
-    string? TargetFilter = null);
+    string? TargetFilter = null,
+    bool OnlyQueuedForMcp = false,
+    IReadOnlyList<long>? UnitIds = null,
+    IReadOnlyList<string>? FormKeys = null);
 
 /// <summary>
 /// Paged response payload containing rows and live facet counters.
@@ -93,4 +99,5 @@ public sealed record UnitPageResult(
     IReadOnlyDictionary<string, int> StateCounts,
     IReadOnlyDictionary<string, int> DiffCounts,
     IReadOnlyDictionary<string, int> QaCounts,
-    IReadOnlyDictionary<string, int>? RecordCounts = null);
+    IReadOnlyDictionary<string, int>? RecordCounts = null,
+    int QueuedMcpCount = 0);

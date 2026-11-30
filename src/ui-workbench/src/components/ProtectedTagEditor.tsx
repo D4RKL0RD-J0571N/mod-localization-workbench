@@ -20,6 +20,8 @@ interface ProtectedTagEditorProps {
   onLoadRereading?: () => void;
   onClearRereading?: () => void;
   onAdoptRereading?: (unitId: number, approve: boolean) => Promise<void>;
+  onToggleMcpQueue?: (unit: TranslationUnitRowDto) => Promise<void>;
+  onCopyMcpRef?: (unit: TranslationUnitRowDto) => void;
   onSave: (unitId: number, targetText: string, comment: string, approve: boolean, advanceNext?: boolean, propagateSameSource?: boolean) => Promise<void>;
   onSetState: (unitId: number, hitlState: HitlState) => Promise<void>;
 }
@@ -59,7 +61,7 @@ function setEditorContent(view: EditorView | null, nextText: string): void {
 }
 
 /** Dual-pane source/target editor protecting Bethesda engine tokens via atomic CodeMirror widgets. */
-export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, defaultAutoPropagate, dictionaryMatch, onDraftChange, onOpenBookPreview, onLoadRereading, onClearRereading, onAdoptRereading, onSave, onSetState }: ProtectedTagEditorProps) {
+export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, defaultAutoPropagate, dictionaryMatch, onDraftChange, onOpenBookPreview, onLoadRereading, onClearRereading, onAdoptRereading, onToggleMcpQueue, onCopyMcpRef, onSave, onSetState }: ProtectedTagEditorProps) {
   const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -163,6 +165,29 @@ export function ProtectedTagEditor({ unit, sourceLocaleCode, targetLocaleCode, d
           {onOpenBookPreview && isBookLikeUnit(unit.recordSig, unit.subrecordSig, unit.sourceText) && (
             <button type="button" className="btn btn-sm" onClick={onOpenBookPreview} title={t('dock.bookPreview')}>
               <BookOpen size={12} /> {t('book.button')}
+            </button>
+          )}
+          {onToggleMcpQueue && (
+            <button
+              type="button"
+              className={`btn btn-sm ${unit.queuedForMcp ? 'btn-primary' : ''}`}
+              disabled={isPexLocked || isLocked}
+              onClick={() => void onToggleMcpQueue(unit)}
+              data-testid="editor-queue-mcp-btn"
+              title="Mark or unmark this string for external MCP AI agents (Antigravity / Claude / Cursor)"
+            >
+              {unit.queuedForMcp ? t('mcp.queuedUnit') : t('mcp.queueUnit')}
+            </button>
+          )}
+          {onCopyMcpRef && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onCopyMcpRef(unit)}
+              data-testid="editor-copy-mcp-btn"
+              title="Copy ready-to-paste MCP prompt & unitId reference for an external AI agent"
+            >
+              <Copy size={11} /> {t('mcp.copyRef')}
             </button>
           )}
         </div>
