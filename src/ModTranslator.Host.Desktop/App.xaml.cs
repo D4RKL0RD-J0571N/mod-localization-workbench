@@ -1,5 +1,4 @@
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
 using ModTranslator.Domain.Models;
 using ModTranslator.Host.Desktop.Rpc;
@@ -8,31 +7,14 @@ using ModTranslator.Persistence.Sqlite;
 namespace ModTranslator.Host.Desktop;
 
 /// <summary>
-/// Unified entry point supporting interactive WebView2 desktop launch, headless <c>--smoke-check</c>,
-/// and embedded CLI/MCP commands (<c>version</c>, <c>inspect</c>, <c>bootstrap</c>, <c>export-package</c>, <c>mcp-serve</c>, ...).
+/// WPF application shell supporting interactive WebView2 launch and headless <c>--smoke-check</c> verification.
+/// CLI/MCP commands are dispatched earlier in <see cref="EntryPoint.Main"/>.
 /// </summary>
 public partial class App : Application
 {
-    private const int AttachParentProcess = -1;
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool AttachConsole(int dwProcessId);
-
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        if (e.Args.Length > 0 && ModTranslator.Cli.Program.IsCliCommand(e.Args[0]))
-        {
-            if (!Console.IsOutputRedirected && !Console.IsInputRedirected)
-                _ = AttachConsole(AttachParentProcess);
-
-            int exitCode = ModTranslator.Cli.Program.RunCli(e.Args);
-            Console.Out.Flush();
-            Console.Error.Flush();
-            Environment.Exit(exitCode);
-            return;
-        }
-
         if (e.Args.Contains("--smoke-check", StringComparer.OrdinalIgnoreCase))
         {
             await RunHeadlessSmokeCheckAsync(e.Args);

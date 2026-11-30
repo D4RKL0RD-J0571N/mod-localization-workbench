@@ -327,6 +327,10 @@ function WorkbenchShell({ settings, hydrateFromHost, updateSettings, resetSettin
     } else if (method === 'host.progress') {
       const p = params as { message?: string; current?: number; total?: number };
       if (p.message) notify('info', p.total ? `${p.message} (${p.current ?? 0}/${p.total})` : p.message);
+    } else if (method === 'host.externalCandidatesUpdated') {
+      notify('info', 'External MCP staged new AI candidates for review.');
+      void refreshGrid();
+      if (inspector) void actions.reloadInspector(inspector.unit.unitId);
     } else if (method === 'host.filesDropped') {
       const p = params as { paths?: string[] };
       if (p.paths && p.paths.length > 0) void handleDroppedPaths(p.paths);

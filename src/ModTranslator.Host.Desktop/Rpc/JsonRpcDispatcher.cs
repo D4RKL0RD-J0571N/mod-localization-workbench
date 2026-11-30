@@ -46,6 +46,13 @@ public sealed partial class JsonRpcDispatcher : IDisposable
 
     public void Dispose() => _store?.Dispose();
 
+    /// <summary>Returns the latest <c>ai_candidates.candidate_id</c> if a project is open, or <c>0</c>.</summary>
+    internal long PeekMaxCandidateId()
+    {
+        try { return _store?.GetMaxCandidateId() ?? 0; }
+        catch { return 0; }
+    }
+
     #endregion
 
     #region Dispatch Entry

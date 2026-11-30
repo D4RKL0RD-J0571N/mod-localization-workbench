@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using ModTranslator.Host.Desktop.Rpc;
@@ -17,7 +18,9 @@ public partial class MainWindow : Window
 {
     private readonly JsonRpcDispatcher _dispatcher;
     private readonly List<Window> _popoutWindows = [];
+    private readonly DispatcherTimer _mcpSyncTimer;
     private CoreWebView2Environment? _webViewEnv;
+    private long _lastSeenCandidateId;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -26,6 +29,10 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _dispatcher = new JsonRpcDispatcher(initialLocProjPath, EmitNotification, pendingPluginPath);
+        _lastSeenCandidateId = _dispatcher.PeekMaxCandidateId();
+        _mcpSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+        _mcpSyncTimer.Tick += OnMcpSyncTick;
+
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         PreviewDragOver += OnPreviewDragOver;
@@ -33,8 +40,25 @@ public partial class MainWindow : Window
         Closed += OnMainWindowClosed;
     }
 
+    private void OnMcpSyncTick(object? sender, EventArgs e)
+    {
+        long latest = _dispatcher.PeekMaxCandidateId();
+        if (latest > _lastSeenCandidateId)
+        {
+            _lastSeenCandidateId = latest;
+            string payload = JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0",
+                method = "host.externalCandidatesUpdated",
+                @params = new { maxCandidateId = latest }
+            });
+            EmitNotification(payload);
+        }
+    }
+
     private void OnMainWindowClosed(object? sender, EventArgs e)
     {
+        _mcpSyncTimer.Stop();
         foreach (Window child in _popoutWindows.ToArray())
         {
             try { child.Close(); } catch { /* ignore already-closed child windows */ }
@@ -66,6 +90,7 @@ public partial class MainWindow : Window
         WorkbenchWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
         WorkbenchWebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
         WorkbenchWebView.Source = new Uri("https://workbench.app/index.html");
+        _mcpSyncTimer.Start();
     }
 
     internal static void ConfigureVirtualHost(CoreWebView2 core)

@@ -21,7 +21,7 @@ public static class SchemaInitializer
     {
         string fullPath = Path.GetFullPath(dbPath);
         string? dir = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrEmpty(dir))
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             Directory.CreateDirectory(dir);
 
         SqliteConnection conn = new($"Data Source={fullPath};Mode=ReadWriteCreate;Pooling=False");

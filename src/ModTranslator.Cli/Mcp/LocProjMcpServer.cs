@@ -72,20 +72,63 @@ public sealed partial class LocProjMcpServer
     #region Main Loop & Protocol Router
 
     /// <summary>
-    /// Reads newline-delimited JSON-RPC 2.0 MCP messages until EOF or cancellation.
+    /// Reads newline-delimited (or Content-Length framed) JSON-RPC 2.0 MCP messages until EOF or cancellation.
     /// </summary>
     public async Task RunAsync(CancellationToken ct = default)
     {
         while (!ct.IsCancellationRequested)
         {
-            string? line = await _input.ReadLineAsync(ct);
-            if (line is null) break;
-            if (string.IsNullOrWhiteSpace(line)) continue;
+            string? message = await ReadNextMessageAsync(ct);
+            if (message is null) break;
+            if (string.IsNullOrWhiteSpace(message)) continue;
 
-            string? reply = HandleSingleMessage(line);
+            string? reply = HandleSingleMessage(message);
             if (reply is not null)
+            {
                 await _output.WriteLineAsync(reply.AsMemory(), ct);
+                await _output.FlushAsync(ct);
+            }
         }
+    }
+
+    private async Task<string?> ReadNextMessageAsync(CancellationToken ct)
+    {
+        string? firstLine = await _input.ReadLineAsync(ct);
+        if (firstLine is null)
+            return null;
+
+        if (!firstLine.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+            return firstLine;
+
+        int contentLength = 0;
+        if (int.TryParse(firstLine["Content-Length:".Length..].Trim(), out int parsed))
+            contentLength = parsed;
+
+        while (true)
+        {
+            string? header = await _input.ReadLineAsync(ct);
+            if (header is null) return null;
+            if (header.Length == 0) break;
+            if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(header["Content-Length:".Length..].Trim(), out int len))
+            {
+                contentLength = len;
+            }
+        }
+
+        if (contentLength <= 0)
+            return string.Empty;
+
+        char[] buf = new char[contentLength];
+        int readTotal = 0;
+        while (readTotal < contentLength)
+        {
+            int n = await _input.ReadAsync(buf.AsMemory(readTotal, contentLength - readTotal), ct);
+            if (n == 0) return null;
+            readTotal += n;
+        }
+
+        return new string(buf);
     }
 
     /// <summary>
@@ -124,6 +167,12 @@ public sealed partial class LocProjMcpServer
         return JsonSerializer.Serialize(payload, JsonOpts);
     }
 
+    /// <summary>
+    /// Returns the serialized MCP <c>tools/list</c> catalog for CLI inspection (<c>mcp-call --list-tools</c>).
+    /// </summary>
+    public static string GetToolCatalogJson() =>
+        JsonSerializer.Serialize(new { tools = BuildToolCatalog() }, new JsonSerializerOptions(JsonOpts) { WriteIndented = true });
+
     private object RouteMethod(string method, JsonElement p) => method switch
     {
         "initialize" => BuildInitializeResult(),
@@ -141,31 +190,42 @@ public sealed partial class LocProjMcpServer
     {
         protocolVersion = "2024-11-05",
         capabilities = new { tools = new { listChanged = false } },
-        serverInfo = new { name = "mod-localization-workbench", version = "1.2.0" }
+        serverInfo = new { name = "mod-localization-workbench", version = "1.3.0" }
     };
 
     private object ExecuteToolCall(JsonElement p)
     {
         string name = p.GetProperty("name").GetString() ?? string.Empty;
         JsonElement args = p.TryGetProperty("arguments", out var a) ? a : default;
-        object payload = DispatchTool(name, args);
-        return new
+        try
         {
-            content = new[] { new { type = "text", text = JsonSerializer.Serialize(payload, JsonOpts) } },
-            isError = false
-        };
+            object payload = DispatchTool(name, args);
+            return new
+            {
+                content = new[] { new { type = "text", text = JsonSerializer.Serialize(payload, JsonOpts) } },
+                isError = false
+            };
+        }
+        catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or InvalidDataException or InvalidOperationException)
+        {
+            return new
+            {
+                content = new[] { new { type = "text", text = ex.Message } },
+                isError = true
+            };
+        }
     }
 
     private object DispatchTool(string name, JsonElement args) => name switch
     {
         "get_project_summary" => _store.GetProjectSummary(),
         "search_units" => RunSearchTool(args),
-        "get_unit_context" => _store.GetUnitInspector(GetStr(args, "branchSlug"), args.GetProperty("unitId").GetInt64()),
-        "get_batch_for_translation" => RunGetBatchTool(args),
+        "get_unit_context" => _store.GetUnitInspector(_store.ResolveBranchSlug(GetStr(args, "branchSlug")), GetRequiredLong(args, "unitId", "unit_id")),
+        "get_batch_for_translation" or "get_untranslated_batch" => RunGetBatchTool(args),
         "list_glossary" => _store.LoadAllGlossaryTerms(),
         "validate_translation_qa" => RunValidateQaTool(args),
         "submit_translation_candidates" => RunSubmitCandidatesTool(args),
-        "list_asset_tasks" => _store.LoadAssetTasks(GetStr(args, "branchSlug")),
+        "list_asset_tasks" => _store.LoadAssetTasks(_store.ResolveBranchSlug(GetStr(args, "branchSlug"))),
         "update_asset_task" => RunUpdateAssetTaskTool(args),
         "run_branch_qa" => RunBranchQaTool(args),
         "dictionary_list_active" => RunDictionaryListTool(),
@@ -174,7 +234,34 @@ public sealed partial class LocProjMcpServer
     };
 
     private static string GetStr(JsonElement el, string name, string fallback = "") =>
-        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? fallback
+            : fallback;
+
+    private static string GetStrAny(JsonElement el, string fallback, params string[] names)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return fallback;
+        foreach (string n in names)
+        {
+            if (el.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String)
+                return v.GetString() ?? fallback;
+        }
+        return fallback;
+    }
+
+    private static long GetRequiredLong(JsonElement el, params string[] names)
+    {
+        if (el.ValueKind == JsonValueKind.Object)
+        {
+            foreach (string n in names)
+            {
+                if (el.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long val))
+                    return val;
+            }
+        }
+
+        throw new ArgumentException($"Missing required integer argument: {string.Join(" / ", names)}");
+    }
 
     private static string SerializeResponse(JsonElement idEl, object result) =>
         JsonSerializer.Serialize(new { jsonrpc = "2.0", id = idEl, result }, JsonOpts);

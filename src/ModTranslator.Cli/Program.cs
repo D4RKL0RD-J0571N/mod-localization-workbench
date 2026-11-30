@@ -31,20 +31,41 @@ public static class Program
         if (args.Length == 0)
             return PrintUsage();
 
-        return args[0].ToLowerInvariant() switch
+        string cmd = args[0].ToLowerInvariant();
+        try
         {
-            "version" or "--version" => PrintVersion(),
-            "help" or "--help" or "-h" => PrintUsage(0),
-            "inspect" => RunInspect(args),
-            "bootstrap" => RunBootstrap(args),
-            "export-package" => RunExportPackage(args),
-            "mcp-serve" => RunMcpServe(args),
-            "status" => CliBatchCommands.RunStatus(ParseMultiOptions(args.Skip(1).ToArray()).Map),
-            "mcp-call" => CliBatchCommands.RunMcpCall(ParseMultiOptions(args.Skip(1).ToArray()).Map),
-            "review-ops" => CliBatchCommands.RunReviewOps(ParseMultiOptions(args.Skip(1).ToArray()).Map),
-            "import" => CliBatchCommands.RunImportContainer(ParseMultiOptions(args.Skip(1).ToArray()).Map),
-            _ => PrintUnknown(args[0])
-        };
+            return cmd switch
+            {
+                "version" or "--version" => PrintVersion(),
+                "help" or "--help" or "-h" => PrintUsage(0),
+                "inspect" => RunInspect(args),
+                "bootstrap" => RunBootstrap(args),
+                "export-package" => RunExportPackage(args),
+                "mcp-serve" => RunMcpServe(args),
+                "status" => CliBatchCommands.RunStatus(ParseMultiOptions(args.Skip(1).ToArray()).Map),
+                "mcp-call" => CliBatchCommands.RunMcpCall(ParseMultiOptions(args.Skip(1).ToArray()).Map),
+                "review-ops" => CliBatchCommands.RunReviewOps(ParseMultiOptions(args.Skip(1).ToArray()).Map),
+                "import" => CliBatchCommands.RunImportContainer(ParseMultiOptions(args.Skip(1).ToArray()).Map),
+                _ => PrintUnknown(args[0])
+            };
+        }
+        catch (Exception ex)
+        {
+            if (cmd == "mcp-call")
+            {
+                string jsonErr = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    error = new { code = -32000, message = ex.Message, type = ex.GetType().Name }
+                });
+                Console.Error.WriteLine(jsonErr);
+            }
+            else
+            {
+                Console.Error.WriteLine($"Error: {ex.Message}");
+            }
+
+            return 1;
+        }
     }
 
     private static int PrintVersion()
@@ -61,6 +82,12 @@ public static class Program
 
     private static int RunMcpServe(string[] args)
     {
+        if (args.Any(a => a is "--help" or "-h"))
+        {
+            Console.WriteLine("Usage: ModLocalizationWorkbench mcp-serve --proj <path.locproj>");
+            return 0;
+        }
+
         (Dictionary<string, string> opts, _) = ParseMultiOptions(args.Skip(1).ToArray());
         if (!opts.TryGetValue("--proj", out string? projPath) || string.IsNullOrWhiteSpace(projPath))
             throw new ArgumentException("Missing required option: --proj <path.locproj>");
@@ -68,6 +95,7 @@ public static class Program
         using LocProjStore store = new(projPath);
         LocProjMcpServer server = new(store);
         Console.Error.WriteLine($"[MCP] Serving {Path.GetFileName(projPath)} over stdio...");
+        Console.Error.Flush();
         server.RunAsync().GetAwaiter().GetResult();
         return 0;
     }

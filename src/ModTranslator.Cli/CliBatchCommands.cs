@@ -23,7 +23,14 @@ public static class CliBatchCommands
     /// </summary>
     public static int RunStatus(Dictionary<string, string> opts)
     {
-        using LocProjStore store = new(opts["--proj"]);
+        if (HasHelpFlag(opts))
+        {
+            Console.WriteLine("Usage: ModLocalizationWorkbench status --proj <path.locproj>");
+            return 0;
+        }
+
+        string projPath = RequireOption(opts, "--proj");
+        using LocProjStore store = new(projPath);
         ProjectSummaryDto summary = store.GetProjectSummary();
         var branchStats = summary.Branches.Select(b =>
         {
@@ -43,13 +50,26 @@ public static class CliBatchCommands
     }
 
     /// <summary>
-    /// Invokes a built-in <see cref="LocProjMcpServer"/> tool once and prints the JSON response.
+    /// Invokes a built-in <see cref="LocProjMcpServer"/> tool once (or lists tool schemas via <c>--list-tools</c>) and prints JSON.
     /// </summary>
     public static int RunMcpCall(Dictionary<string, string> opts)
     {
-        using LocProjStore store = new(opts["--proj"]);
+        if (HasHelpFlag(opts))
+        {
+            Console.WriteLine("Usage: ModLocalizationWorkbench mcp-call [--list-tools] | [--proj <path.locproj> --tool <name> (--args <json> | --args-file <path.json>)]");
+            return 0;
+        }
+
+        if (opts.ContainsKey("--list-tools"))
+        {
+            Console.WriteLine(LocProjMcpServer.GetToolCatalogJson());
+            return 0;
+        }
+
+        string projPath = RequireOption(opts, "--proj");
+        string tool = RequireOption(opts, "--tool");
+        using LocProjStore store = new(projPath);
         LocProjMcpServer server = new(store);
-        string tool = opts["--tool"];
         string rawArgs = opts.TryGetValue("--args-file", out string? argsFile)
             ? File.ReadAllText(argsFile)
             : opts.GetValueOrDefault("--args", "{}");
@@ -57,6 +77,16 @@ public static class CliBatchCommands
         using JsonDocument doc = JsonDocument.Parse(rawArgs);
         Console.WriteLine(server.ExecuteToolDirectJson(tool, doc.RootElement));
         return 0;
+    }
+
+    private static bool HasHelpFlag(Dictionary<string, string> opts) =>
+        opts.ContainsKey("--help") || opts.ContainsKey("-h");
+
+    private static string RequireOption(Dictionary<string, string> opts, string flag)
+    {
+        if (!opts.TryGetValue(flag, out string? val) || string.IsNullOrWhiteSpace(val))
+            throw new ArgumentException($"Missing required option: {flag}");
+        return val;
     }
 
     #endregion

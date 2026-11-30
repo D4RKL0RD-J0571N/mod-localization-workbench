@@ -585,11 +585,45 @@ public sealed partial class LocProjStore
         return list;
     }
 
-    private long ResolveBranchId(string branchSlug)
+    /// <summary>Returns the highest <c>candidate_id</c> currently stored in <c>ai_candidates</c> (for external MCP refresh detection).</summary>
+    public long GetMaxCandidateId()
     {
         using SqliteCommand cmd = _conn.CreateCommand();
+        cmd.CommandText = "SELECT COALESCE(MAX(candidate_id), 0) FROM ai_candidates;";
+        return Convert.ToInt64(cmd.ExecuteScalar() ?? 0L);
+    }
+
+    /// <summary>
+    /// Resolves a branch slug to its primary key, defaulting to the primary branch when omitted.
+    /// </summary>
+    public string ResolveBranchSlug(string? branchSlug)
+    {
+        using SqliteCommand cmd = _conn.CreateCommand();
+        if (string.IsNullOrWhiteSpace(branchSlug))
+        {
+            cmd.CommandText = "SELECT branch_slug FROM project_branches ORDER BY is_primary DESC, branch_id ASC LIMIT 1;";
+            object? primary = cmd.ExecuteScalar();
+            return primary is null ? throw new KeyNotFoundException("No branches found in project.") : Convert.ToString(primary)!;
+        }
+
+        cmd.CommandText = "SELECT branch_slug FROM project_branches WHERE branch_slug = $slug;";
+        cmd.Parameters.AddWithValue("$slug", branchSlug.Trim());
+        object? val = cmd.ExecuteScalar();
+        return val is null ? throw new KeyNotFoundException($"Branch not found: {branchSlug}") : Convert.ToString(val)!;
+    }
+
+    private long ResolveBranchId(string? branchSlug)
+    {
+        using SqliteCommand cmd = _conn.CreateCommand();
+        if (string.IsNullOrWhiteSpace(branchSlug))
+        {
+            cmd.CommandText = "SELECT branch_id FROM project_branches ORDER BY is_primary DESC, branch_id ASC LIMIT 1;";
+            object? primary = cmd.ExecuteScalar();
+            return primary is null ? throw new KeyNotFoundException("No branches found in project.") : Convert.ToInt64(primary);
+        }
+
         cmd.CommandText = "SELECT branch_id FROM project_branches WHERE branch_slug = $slug;";
-        cmd.Parameters.AddWithValue("$slug", branchSlug);
+        cmd.Parameters.AddWithValue("$slug", branchSlug.Trim());
         object? val = cmd.ExecuteScalar();
         return val is null ? throw new KeyNotFoundException($"Branch not found: {branchSlug}") : Convert.ToInt64(val);
     }
